@@ -1,6 +1,6 @@
 # Histórico de versões
 
-## Não publicado
+## 1.4.0
 
 ### Cadastro de usuário
 - Na primeira abertura, o app pede nome, e-mail, país, estado e cidade (obrigatório, uma vez só). No Brasil, a cidade é escolhida na lista de municípios do IBGE, com as coordenadas.
