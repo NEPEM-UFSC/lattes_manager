@@ -89,7 +89,7 @@ export class Cadastro {
               </div>
               <div class="form-group form-group-full">
                 <label class="form-label" for="cad-email">E-mail <span class="req">*</span></label>
-                <input id="cad-email" type="email" class="form-input" autocomplete="email" value="${escapeHtml(c.email)}" required />
+                <input id="cad-email" type="email" class="form-input ${obrigatorio ? "" : "sens"}" autocomplete="email" value="${escapeHtml(c.email)}" required />
               </div>
               <div class="form-group">
                 <label class="form-label" for="cad-pais">País <span class="req">*</span></label>

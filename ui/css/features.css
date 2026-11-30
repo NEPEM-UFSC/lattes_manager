@@ -380,7 +380,7 @@
   cursor: default;
 }
 
-.pf-field.sens .form-input {
+.pf-field.pf-sens .form-input {
   background-image: repeating-linear-gradient(135deg, transparent 0 8px, color-mix(in srgb, var(--warning) 6%, transparent) 8px 16px);
 }
 
@@ -6364,3 +6364,12 @@ body.sidebar-collapsed .sidebar .nav-list {
 .cad-dialog [hidden] { display: none !important; }
 .cad-privacy { margin: 0; padding: 10px 12px; border-radius: var(--radius-md, 10px); background: var(--app-bg); border: 1px solid var(--border-light); font-size: 12px; line-height: 1.5; color: var(--text-muted); }
 .cad-error { padding: 8px 12px; border-radius: var(--radius-md, 10px); background: color-mix(in srgb, #ef4444 12%, transparent); color: #ef4444; font-size: 13px; font-weight: 600; }
+
+/* ---------- Dados sensíveis (modo privacidade) ---------- */
+/* Sem body.sens-revealed, o texto vira bolinhas (inclusive nos campos de formulário). */
+body:not(.sens-revealed) .sens {
+  -webkit-text-security: disc;
+  text-security: disc;
+  user-select: none;
+}
+body:not(.sens-revealed) .sens-toggle { border-color: color-mix(in srgb, var(--primary) 45%, transparent); }

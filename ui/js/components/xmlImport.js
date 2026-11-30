@@ -633,7 +633,7 @@ export class XmlImportModal {
       .join("");
 
     const metaParts = [];
-    if (p.cpf) metaParts.push(`<div class="xml-profile-meta-item"><span>CPF:</span> <strong>${escapeHtml(p.cpf)}</strong></div>`);
+    if (p.cpf) metaParts.push(`<div class="xml-profile-meta-item"><span>CPF:</span> <strong class="sens">${escapeHtml(p.cpf)}</strong></div>`);
     if (p.lattes_id) {
       metaParts.push(
         `<div class="xml-profile-meta-item"><span>Lattes ID:</span> <a href="http://lattes.cnpq.br/${encodeURIComponent(p.lattes_id)}" target="_blank" class="xml-link-btn">${escapeHtml(p.lattes_id)}</a></div>`

@@ -1,5 +1,7 @@
 // Utilities, Category Schemas, Badges and Toast System
 
+import { maskSensitiveHtml } from "./privacy.js";
+
 export function escapeHtml(str) {
   if (str == null) return "";
   return String(str)
@@ -413,6 +415,18 @@ export function renderPeriodo(r, { semSemestre = "–Atual" } = {}) {
   return r.ano ? `${r.ano}${semSemestre}` : "—";
 }
 
+/**
+ * Descrição em Dados Gerais: registros de identificação, documentos e endereço ficam ocultos
+ * inteiros (modo privacidade); nos demais, só os trechos com CPF, RG, telefone e nascimento.
+ */
+function renderDescricaoDadosGerais(r) {
+  if (!r.descricao) return "—";
+  if (/identifica|documento|endere|pessoa|cpf|\brg\b|nascimento|contato|telefone/i.test(String(r.tipo || ""))) {
+    return `<span class="sens">${escapeHtml(r.descricao)}</span>`;
+  }
+  return maskSensitiveHtml(r.descricao, escapeHtml);
+}
+
 /** Período da formação: 2016–2020, 2022–Atual ou só o ano de conclusão. */
 function renderPeriodoFormacao(r) {
   if (r.ano_inicio && r.ano) return Number(r.ano_inicio) === Number(r.ano) ? String(r.ano) : `${r.ano_inicio}–${r.ano}`;
@@ -466,7 +480,7 @@ export const CATEGORY_SCHEMAS = {
       { key: "id", label: "#", width: "1%", render: (r) => r.id },
       { key: "ano", label: "Ano", width: "1%", render: (r) => r.ano || "—" },
       { key: "tipo", label: "Tipo", width: "1%", render: (r) => renderTipoBadge(r.tipo, "Geral") },
-      { key: "descricao", label: "Descrição", render: (r) => escapeHtml(r.descricao || "—") },
+      { key: "descricao", label: "Descrição", render: (r) => renderDescricaoDadosGerais(r) },
       { key: "file", label: "Comprovante", width: "1%", render: (r) => renderFileBadge(r) },
       { key: "log", label: "Data", width: "1%", render: (r) => renderLog(r.log) },
     ],

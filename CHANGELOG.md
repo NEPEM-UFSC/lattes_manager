@@ -1,5 +1,10 @@
 # Histórico de versões
 
+## Não publicado
+
+### Privacidade
+- Dados sensíveis ficam ocultos na tela por padrão (útil em apresentações e lives): CPF, RG, data de nascimento, SIAPE, e-mails, telefone e endereço na Ficha Cadastral; registros de identificação, documentos e endereço em Dados Gerais; e CPF, telefone, RG e datas de nascimento que apareçam nas descrições. O botão "👁 Mostrar dados sensíveis" revela; a cada abertura do app, tudo volta a ficar oculto.
+
 ## 1.4.0
 
 ### Cadastro de usuário

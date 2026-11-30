@@ -3,6 +3,7 @@
 import { api } from "../api.js";
 import { escapeHtml, showToast } from "../utils.js";
 import { parseDate } from "./tools.js";
+import { bindPrivacyButtons, privacyButtonHtml } from "../privacy.js";
 
 /** Campos de data do perfil (sempre dd/mm/aaaa). */
 export const DATE_FIELDS = new Set(["data_nascimento", "admissao", "atualizacao"]);
@@ -38,17 +39,17 @@ export const PROFILE_FIELDS = [
   ["cargo", "Cargo", "Vínculo institucional", true],
   ["classe", "Classe / nível da carreira", "Vínculo institucional", false],
   ["regime", "Regime de trabalho", "Vínculo institucional", false],
-  ["siape", "Matrícula SIAPE", "Vínculo institucional", false],
+  ["siape", "Matrícula SIAPE", "Vínculo institucional", false, true],
   ["admissao", "Data de admissão", "Vínculo institucional", false],
   ["instituicao", "Instituição", "Vínculo institucional", true],
   ["unidade", "Centro / unidade", "Vínculo institucional", true],
   ["departamento", "Departamento", "Vínculo institucional", true],
   ["programa", "Programa de pós-graduação", "Vínculo institucional", false],
   ["laboratorio", "Laboratório / grupo de pesquisa", "Vínculo institucional", false],
-  ["email", "E-mail institucional", "Contato", true],
-  ["email_alt", "E-mail alternativo", "Contato", false],
-  ["telefone", "Telefone", "Contato", false],
-  ["endereco", "Endereço profissional", "Contato", false],
+  ["email", "E-mail institucional", "Contato", true, true],
+  ["email_alt", "E-mail alternativo", "Contato", false, true],
+  ["telefone", "Telefone", "Contato", false, true],
+  ["endereco", "Endereço profissional", "Contato", false, true],
   ["website", "Página pessoal", "Contato", false],
   ["lattes_url", "Currículo Lattes", "Identificadores acadêmicos", true],
   ["orcid", "ORCID", "Identificadores acadêmicos", true],
@@ -212,10 +213,11 @@ export class ProfilePanel {
             <div class="pf-tags">
               <span>${filled}/${PROFILE_FIELDS.length} campos preenchidos</span>
               <span class="pf-tag-cover">📑 ${nCapa} na capa dos comprovantes</span>
-              ${v.email ? `<span>✉️ ${escapeHtml(v.email)}</span>` : ""}
+              ${v.email ? `<span>✉️ <span class="sens">${escapeHtml(v.email)}</span></span>` : ""}
             </div>
           </div>
           <div class="pf-actions">
+            ${privacyButtonHtml()}
             <button type="button" class="btn btn-secondary btn-sm" data-pf="xml" title="Preenche os campos vazios com os dados do XML do Lattes">🧬 Importar do XML</button>
             <button type="button" class="btn btn-primary btn-sm" data-pf="save">💾 Salvar perfil</button>
           </div>
@@ -227,17 +229,17 @@ export class ProfilePanel {
           </div>
           <button type="button" class="btn btn-primary btn-sm pf-new-btn" data-pf="new-record">+ Novo Registro</button>
         </div>
-        <p class="pf-hint">Marque <b>📑</b> nos campos que devem aparecer na capa do PDF de comprovantes. Dados sensíveis (CPF, RG, nascimento) ficam desmarcados por padrão e só são guardados neste computador.</p>
+        <p class="pf-hint">Marque <b>📑</b> nos campos que devem aparecer na capa do PDF de comprovantes. Dados sensíveis (🔒) ficam ocultos na tela até você clicar em "Mostrar dados sensíveis" e voltam a ficar ocultos a cada abertura do app; CPF, RG e nascimento também ficam fora da capa por padrão. Tudo é guardado só neste computador.</p>
         <div class="pf-groups">
           ${groups
           .map(
             (g) => `<section class="pf-group"><h3>${escapeHtml(g)}</h3><div class="pf-grid">
               ${PROFILE_FIELDS.filter((f) => f[2] === g)
                 .map(
-                  ([k, label, , , sens]) => `<label class="pf-field ${sens ? "sens" : ""}">
+                  ([k, label, , , sens]) => `<label class="pf-field ${sens ? "pf-sens" : ""}">
                     <span class="pf-lbl">${escapeHtml(label)}${sens ? ' <i title="Dado sensível">🔒</i>' : ""}</span>
                     <div class="pf-inp">
-                      <input class="form-input ${DATE_FIELDS.has(k) ? "pf-date" : ""}" data-k="${k}" value="${escapeHtml(v[k] || "")}" ${DATE_FIELDS.has(k) ? 'placeholder="dd/mm/aaaa" inputmode="numeric" maxlength="24" title="Data no formato dd/mm/aaaa"' : ""}/>
+                      <input class="form-input ${DATE_FIELDS.has(k) ? "pf-date" : ""} ${sens ? "sens" : ""}" data-k="${k}" ${sens ? 'autocomplete="off" spellcheck="false"' : ""} value="${escapeHtml(v[k] || "")}" ${DATE_FIELDS.has(k) ? 'placeholder="dd/mm/aaaa" inputmode="numeric" maxlength="24" title="Data no formato dd/mm/aaaa"' : ""}/>
                       ${k === "nome" ? '<span class="pf-inc fixed" title="O nome sempre aparece na capa">📑</span>' : `<button type="button" class="pf-inc ${p.include[k] ? "on" : ""}" data-inc="${k}" title="Incluir na capa dos comprovantes">📑</button>`}
                     </div>
                   </label>`
@@ -314,6 +316,7 @@ export class ProfilePanel {
 
   bind() {
     const $ = (s) => this.el.querySelector(s);
+    bindPrivacyButtons(this.el);
     if (!this._globalBound) {
       this._globalBound = true;
       document.addEventListener("click", (e) => {
