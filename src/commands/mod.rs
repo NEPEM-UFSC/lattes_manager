@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 mod baremas;
+mod cadastro;
 mod files;
 mod import;
 mod profile;
@@ -26,6 +27,7 @@ mod viewer;
 mod xml;
 
 pub use baremas::*;
+pub use cadastro::*;
 pub use files::*;
 pub use import::*;
 pub use profile::*;

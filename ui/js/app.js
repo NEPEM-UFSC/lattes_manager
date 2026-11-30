@@ -22,6 +22,7 @@ import { HomeView } from "./components/home.js";
 import { ToolsView } from "./components/tools.js";
 import { AboutView } from "./components/about.js";
 import { updater } from "./components/updater.js";
+import { cadastro } from "./components/cadastro.js";
 import { PALETTE } from "./components/charts.js";
 import { DocAnalyzer } from "./components/docAnalyzer.js";
 import { BatchImport } from "./components/batchImport.js";
@@ -734,7 +735,7 @@ class App {
   async showHome() {
     this.setView("home");
     this.viewTitle.textContent = "Início";
-    this.viewSubtitle.textContent = "Visão geral do currículo, atalhos rápidos e acesso à Plataforma Lattes";
+    this.viewSubtitle.textContent = "Visão geral do currículo, atalhos rápidos e muito mais";
     await this.homeView.show();
   }
 
@@ -879,6 +880,8 @@ class App {
     await this.loadCustomCategories();
     await Promise.all([this.loadStats(), this.loadMappings(), this.loadQualis()]);
     await this.showHome();
+    // cadastro obrigatório na primeira abertura (antes do tour)
+    await cadastro.ensure();
     this.tour.maybeStartFirstRun();
     // acabou de ser atualizado? tela de sucesso; senão, procura versão nova alguns segundos
     // depois de abrir (sem atrasar a inicialização)
@@ -1471,11 +1474,11 @@ class App {
             <select id="${fieldId}" data-batch-field="${field.name}" data-field-type="select">
               <option value="">(Manter atual)</option>
               ${opts.map((o) => {
-                // opção simples ("Sim") ou { value, label }
-                const v = o && typeof o === "object" ? o.value : o;
-                const l = o && typeof o === "object" ? o.label : o || "Nenhum";
-                return `<option value="${escapeHtml(v)}">${escapeHtml(l)}</option>`;
-              }).join("")}
+          // opção simples ("Sim") ou { value, label }
+          const v = o && typeof o === "object" ? o.value : o;
+          const l = o && typeof o === "object" ? o.label : o || "Nenhum";
+          return `<option value="${escapeHtml(v)}">${escapeHtml(l)}</option>`;
+        }).join("")}
             </select>
           </div>
         `;
@@ -1726,8 +1729,8 @@ class App {
     const nArq = records.reduce((s, r) => s + Math.max(r.path ? 1 : 0, (r.attachments || []).length), 0);
     const ok = window.confirm(
       `Desvincular os comprovantes de ${records.length} registro(s) (${nArq} arquivo(s))?\n\n` +
-        "Os registros continuam no banco e os arquivos continuam na pasta — só o vínculo é removido. " +
-        "Depois, os arquivos aparecem como órfãos em Ferramentas › Verificar arquivos, onde podem ser revinculados ou apagados."
+      "Os registros continuam no banco e os arquivos continuam na pasta — só o vínculo é removido. " +
+      "Depois, os arquivos aparecem como órfãos em Ferramentas › Verificar arquivos, onde podem ser revinculados ou apagados."
     );
     if (!ok) return;
     try {

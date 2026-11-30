@@ -73,9 +73,11 @@ Every change is tested in CI, with dependency auditing and CodeQL, before a rele
 
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
-Network access happens only when the user uses a lookup feature, such as querying a DOI, ORCID or OpenAlex, or downloading the open-access PDF of an article. CV data and supporting documents stay on the user's computer. The app has no user accounts and no telemetry.
+CV data and supporting documents stay on the user's computer and are never sent anywhere. The app connects to other systems only in these cases:
 
-The only automatic connection is the update check: when the app starts (at most twice a day), it queries the public GitHub Releases API (`api.github.com`) to see whether a newer version exists. No user data is sent. The check can be turned off in Sobre (About) › "Verificar ao abrir o app".
+- **User registration:** on first launch, the user enters their name, e-mail, country, state and city on a screen that explains what is sent. This information, together with the app version, the operating system and a random installation ID, is sent to the project's server (Supabase, run by NEPEM/UFSC) each time the app starts, only to know who uses the app, where, and which version. It is not shared with third parties. Users can correct it in Sobre (About) › Meu cadastro and ask the developer to delete it.
+- **Update check:** when the app starts (at most twice a day), it queries the public GitHub Releases API (`api.github.com`). No user data is sent. It can be turned off in Sobre (About) › "Verificar ao abrir o app".
+- **Lookup features, when the user uses them:** querying a DOI, ORCID or OpenAlex, or downloading the open-access PDF of an article.
 
 ## Author
 

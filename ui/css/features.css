@@ -6355,3 +6355,12 @@ body.sidebar-collapsed .sidebar .nav-list {
 .upd-ok-hero h2 { margin: 0 0 8px; font-size: 20px; color: var(--text-primary); }
 .upd-ok-hero p { margin: 0; font-size: 14px; color: var(--text-secondary); line-height: 1.5; }
 .upd-notes-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); margin-bottom: -10px; }
+
+/* ---------- Cadastro de usuário ---------- */
+.cad-overlay { z-index: 1100; }
+.cad-dialog { max-width: 560px; }
+.cad-intro { margin: 0; font-size: 14px; color: var(--text-secondary); line-height: 1.5; }
+.cad-dialog .req { color: #ef4444; }
+.cad-dialog [hidden] { display: none !important; }
+.cad-privacy { margin: 0; padding: 10px 12px; border-radius: var(--radius-md, 10px); background: var(--app-bg); border: 1px solid var(--border-light); font-size: 12px; line-height: 1.5; color: var(--text-muted); }
+.cad-error { padding: 8px 12px; border-radius: var(--radius-md, 10px); background: color-mix(in srgb, #ef4444 12%, transparent); color: #ef4444; font-size: 13px; font-weight: 600; }

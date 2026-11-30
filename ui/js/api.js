@@ -313,6 +313,16 @@ function mockHandler(cmd, args = {}) {
     case "focus_main_window":
       return null;
 
+    case "get_cadastro":
+      return { id_instalacao: "00000000-0000-4000-8000-000000000000", cadastro: mockState.cadastro || null, enviado: false, servidor: false };
+
+    case "salvar_cadastro":
+      mockState.cadastro = args.dados;
+      return false;
+
+    case "registrar_uso":
+      return false;
+
     case "install_update":
       throw "Instalação indisponível no navegador (mock).";
 
@@ -700,6 +710,11 @@ export const api = {
   /** Notas da versão (do CHANGELOG embutido no app); sem versão = a instalada. */
   getReleaseNotes: (versao = null) => invokeCommand("get_release_notes", { versao }),
   focusMainWindow: () => invokeCommand("focus_main_window"),
+  /** Cadastro de usuário (obrigatório): { id_instalacao, cadastro, enviado, servidor }. */
+  getCadastro: () => invokeCommand("get_cadastro"),
+  /** Salva e envia; devolve se o envio deu certo. */
+  salvarCadastro: (dados) => invokeCommand("salvar_cadastro", { dados }),
+  registrarUso: () => invokeCommand("registrar_uso"),
   onUpdateProgress: async (fn) => (window.__TAURI__?.event?.listen ? window.__TAURI__.event.listen("update-progress", (e) => fn(e.payload)) : () => { }),
   getProfilePhoto: () => invokeCommand("get_profile_photo"),
   pickProfilePhoto: () => invokeCommand("pick_profile_photo"),

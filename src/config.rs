@@ -13,6 +13,14 @@ pub struct AppConfig {
     /// para não ir junto nos backups.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub elsevier_api_key: Option<String>,
+    /// Identificador aleatório desta instalação (cadastro de usuários).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_instalacao: Option<String>,
+    /// Cadastro do usuário (nome, e-mail e localização), enviado ao servidor a cada abertura.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cadastro: Option<crate::cadastro::Cadastro>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cadastro_enviado: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -175,6 +183,7 @@ mod tests {
         let c = AppConfig {
             data_dir: Some(r"D:\dados".into()),
             elsevier_api_key: None,
+            ..Default::default()
         };
         let s = serde_json::to_string(&c).unwrap();
         assert_eq!(serde_json::from_str::<AppConfig>(&s).unwrap(), c);

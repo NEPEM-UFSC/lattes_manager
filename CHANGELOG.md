@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## Não publicado
+
+### Cadastro de usuário
+- Na primeira abertura, o app pede nome, e-mail, país, estado e cidade (obrigatório, uma vez só). No Brasil, a cidade é escolhida na lista de municípios do IBGE, com as coordenadas.
+- A cada abertura, o cadastro é enviado ao servidor do projeto com a versão do app e o sistema, para saber quem usa o app e em qual versão. Nada do currículo nem dos comprovantes é enviado. Sem internet, o envio fica para a próxima abertura.
+- Sobre › "Meu cadastro" para corrigir os dados; política de privacidade atualizada.
+
 ## 1.3.1
 
 ### Atualizações

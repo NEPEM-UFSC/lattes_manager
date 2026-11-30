@@ -3,6 +3,7 @@
 import { api } from "../api.js";
 import { escapeHtml } from "../utils.js";
 import { updater } from "./updater.js";
+import { cadastro } from "./cadastro.js";
 
 const FEATURES = [
   ["🗂️", "Cadastro organizado", "10 categorias do currículo + categorias suas, com comprovantes salvos em subpastas numeradas e nomes padronizados."],
@@ -60,6 +61,7 @@ export class AboutView {
             <div class="ab-links">
               <a href="#" class="ab-link" data-url="https://olivoto.com.br/">🌐 olivoto.com.br</a>
               <a href="#" class="ab-link" data-url="https://nepemufsc.com/">🌱 nepemufsc.com</a>
+              <a href="#" class="ab-link" id="ab-cadastro">👤 Meu cadastro</a>
             </div>
           </div>
           <div class="ab-card">
@@ -88,7 +90,7 @@ export class AboutView {
 
         <section class="ab-card ab-privacy">
           <b>🔒 Privacidade</b>
-          <p>Os registros e comprovantes ficam apenas no seu computador. A internet só é usada quando você resolve um DOI ou lê metadados de um PDF — e nesses casos apenas o DOI ou o título do trabalho é enviado à Crossref/OpenAlex. Ao abrir, o app consulta o GitHub para saber se há versão nova (nenhum dado seu é enviado); isso pode ser desligado acima.</p>
+          <p>Os registros e comprovantes ficam apenas no seu computador. A internet só é usada quando você resolve um DOI ou lê metadados de um PDF — e nesses casos apenas o DOI ou o título do trabalho é enviado à Crossref/OpenAlex. Ao abrir, o app consulta o GitHub para saber se há versão nova; isso pode ser desligado acima. O cadastro (nome, e-mail, cidade, versão do app e sistema) é enviado ao servidor do projeto a cada abertura, só para sabermos quem usa o app; nada do currículo nem dos comprovantes sai do computador.</p>
         </section>
 
         <footer class="ab-foot">© ${year} Prof. Dr. Tiago Olivoto — LEMGAD/NEPEM/UFSC · Lattes Manager v${escapeHtml(version)}</footer>
@@ -101,7 +103,11 @@ export class AboutView {
       btn.disabled = false;
       btn.textContent = "🔄 Verificar atualizações";
     });
-    this.el.querySelectorAll(".ab-link").forEach((a) =>
+    this.el.querySelector("#ab-cadastro")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      cadastro.open();
+    });
+    this.el.querySelectorAll(".ab-link[data-url]").forEach((a) =>
       a.addEventListener("click", (e) => {
         e.preventDefault();
         api.openUrl(a.dataset.url).catch(() => {});
