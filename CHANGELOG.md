@@ -2,6 +2,17 @@
 
 ## Não publicado
 
+### Gerar comprovantes em PDF
+- Seis designs para o PDF, com miniaturas reais (feitas com os seus dados) para escolher e prévia em tamanho grande de capa, sumário e abertura de seção:
+  - **Moderno** (o de sempre): degradê, cartões arredondados e ícones;
+  - **Clean**: muito branco, tipografia leve e um único tom de destaque;
+  - **Acadêmico**: serifa clássica, capa de tese com moldura, filetes duplos e seções em algarismos romanos;
+  - **Executivo**: capa azul-marinho com dourado e faixas escuras;
+  - **Editorial**: tipografia enorme, preto e coral, foto em preto e branco;
+  - **Ofício**: preto e branco, com tabelas e cara de documento oficial (econômico para imprimir).
+- O design escolhido fica salvo junto com a última configuração e nos modelos.
+- Sumário: "1 seção" no singular.
+
 ### Privacidade
 - Dados sensíveis ficam ocultos na tela por padrão (útil em apresentações e lives): CPF, RG, data de nascimento, SIAPE, e-mails, telefone e endereço na Ficha Cadastral; registros de identificação, documentos e endereço em Dados Gerais; e CPF, telefone, RG e datas de nascimento que apareçam nas descrições. O botão "👁 Mostrar dados sensíveis" revela; a cada abertura do app, tudo volta a ficar oculto.
 

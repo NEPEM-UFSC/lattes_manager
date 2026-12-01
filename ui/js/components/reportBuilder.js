@@ -7,6 +7,7 @@ import { PALETTE } from "./charts.js";
 import { loadPhoto, loadProfile, PROFILE_FIELDS } from "./profile.js";
 import { makeSortable } from "../sortable.js";
 import { resolveBaremas, scoreRecords } from "../scoring.js";
+import { REPORT_THEMES, DEFAULT_THEME, getTheme } from "../pdf/themes.js";
 
 const SCORE_KEY = "__score"; // pseudo-seção "Pontuação" na lista de seções (arrastável)
 const fmtPts = (n) => Number(n || 0).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 2 });
@@ -197,6 +198,7 @@ export class ReportBuilder {
         quality: last?.quality === "compact" ? "compact" : "high",
         qr: Boolean(last?.qr),
         qrCols: [3, 4, 5, 6].includes(last?.qrCols) ? last.qrCols : 4,
+        design: getTheme(last?.design).id,
       };
       // ordem salva antes da v1.7 era "Ano ↓" por padrão: passa a valer a ordem por atividade
       if (last?.sel) this.applySel(last.sel, last.from, last.to, last.orderV === 2 ? last.order : "tipo");
@@ -210,6 +212,9 @@ export class ReportBuilder {
   }
 
   close() {
+    this.thumbsGen = (this.thumbsGen || 0) + 1; // interrompe a geração de miniaturas em curso
+    for (const u of Object.values(this.thumbs || {})) URL.revokeObjectURL(u);
+    this.thumbs = {};
     if (this.photo) URL.revokeObjectURL(this.photo.url);
     this.photo = null;
     this.overlay.style.display = "none";
@@ -479,6 +484,7 @@ export class ReportBuilder {
                 <button type="button" class="rb-preset ghost" data-x="save-preset">+ Salvar seleção como modelo</button>
               </div>
             </div>
+            ${this.designBlock()}
             <div class="rb-block rb-row">
               <div>
                 <div class="rb-label">Período</div>
@@ -557,6 +563,181 @@ export class ReportBuilder {
       if (el) el.scrollTop = keepScroll[i];
     });
     this.bind();
+    this.ensureThumbs();
+  }
+
+  /** Escolha do design do PDF, com miniatura real da capa de cada tema. */
+  designBlock() {
+    const cur = this.form.design || DEFAULT_THEME;
+    return `<div class="rb-block">
+      <div class="rb-label rb-label-row"><span>🎨 Design do PDF <span class="muted">— miniaturas geradas com os seus dados</span></span>
+        <span class="rb-design-actions">
+          <button type="button" class="rb-link" data-x="thumbs-refresh" title="Gera as miniaturas de novo com o título, o nome e as seções atuais">↻ Atualizar prévias</button>
+          <button type="button" class="rb-link" data-x="design-preview">🔍 Ver em tamanho real</button>
+        </span></div>
+      <div class="rb-designs" role="radiogroup" aria-label="Design do PDF">
+        ${REPORT_THEMES.map((t) => {
+          const url = this.thumbs?.[t.id];
+          return `<button type="button" role="radio" aria-checked="${t.id === cur}" class="rb-design ${t.id === cur ? "on" : ""}" data-design="${t.id}" title="${escapeHtml(t.desc)}">
+            <span class="rb-design-thumb ${url ? "" : "loading"}" style="--sw1:${t.swatch[0]};--sw2:${t.swatch[1]};--sw3:${t.swatch[2]}">
+              ${url ? `<img src="${url}" alt="Capa no design ${escapeHtml(t.name)}"/>` : "<i></i>"}
+            </span>
+            <span class="rb-design-name"><span class="rb-design-dots">${t.swatch.map((c) => `<i style="background:${c}"></i>`).join("")}</span>${escapeHtml(t.name)}</span>
+            <span class="rb-design-desc">${escapeHtml(t.desc)}</span>
+          </button>`;
+        }).join("")}
+      </div>
+    </div>`;
+  }
+
+  /** PDF de amostra (sem anexos) no design `design`, com os dados e as seções escolhidas. */
+  sampleCfg(design) {
+    let secs = this.sections(null)
+      .slice(0, 3)
+      .map((s) => ({ ...s, items: s.items.slice(0, 6).map((it, i) => ({ ...it, path: null, attachments: [], url: null, pts: null, samplePage: 7 + i * 2 })) }));
+    if (!secs.length) {
+      const it = (title, tipo, i) => ({ title, tipo, ano: 2024 - i, meta: `${2024 - i} · ${tipo}`, samplePage: 7 + i * 2 });
+      secs = [
+        { cat: "producoes", name: "Produções", color: PALETTE.producoes || "#4f46e5", grouped: true, items: [it("Título de um artigo publicado em periódico", "Artigo completo", 0), it("Outro artigo, com título um pouco mais longo para ocupar duas linhas na lista", "Artigo completo", 1), it("Resumo apresentado em congresso", "Resumo em anais", 2)] },
+        { cat: "orientacoes", name: "Orientações", color: PALETTE.orientacoes || "#0891b2", items: [it("Dissertação de mestrado orientada", "Mestrado", 1)] },
+      ];
+    }
+    const rows = this.profileOptions().filter(([k]) => this.form.include[k]).map(([, l, v]) => [l, v]);
+    return {
+      design,
+      sample: true,
+      profile: { nome: this.form.nome || "Seu nome", resumo: "", rows, photo: this.form.includeFoto && this.photo ? this.photo.bytes : null },
+      title: this.form.title,
+      subtitle: secs.map((s) => s.name).join(" · "),
+      periodLabel: this.periodLabel(),
+      sections: secs,
+      version: this.version,
+    };
+  }
+
+  /** Gera o PDF de amostra e devolve as páginas pedidas como URLs de imagem. */
+  async renderSample(design, which, maxSide) {
+    await loadLibs();
+    const [{ buildReport }, { openPdf }] = await Promise.all([import("../pdf/buildReport.js"), import("../pdf/pdfRender.js")]);
+    const res = await buildReport(this.sampleCfg(design));
+    const pdf = await openPdf(res.bytes, { maxSide });
+    const pages = which === "all" ? [1, res.tocPage, res.firstSectionPage] : [1];
+    const urls = [];
+    try {
+      for (const n of pages) {
+        const png = await pdf.render(n);
+        urls.push(URL.createObjectURL(new Blob([png], { type: "image/png" })));
+      }
+    } finally {
+      pdf.close();
+    }
+    return urls;
+  }
+
+  /** Miniaturas da capa de cada design, geradas uma a uma em segundo plano. */
+  async ensureThumbs(force = false) {
+    this.thumbs ||= {};
+    if (force) {
+      for (const u of Object.values(this.thumbs)) URL.revokeObjectURL(u);
+      this.thumbs = {};
+      this.thumbsGen = (this.thumbsGen || 0) + 1;
+      this.thumbsBusy = false;
+      this.overlay.querySelectorAll(".rb-design-thumb").forEach((el) => {
+        el.classList.add("loading");
+        el.innerHTML = "<i></i>";
+      });
+    }
+    if (this.thumbsBusy) return;
+    const gen = (this.thumbsGen ||= 1);
+    this.thumbsBusy = true;
+    try {
+      // o design escolhido primeiro
+      const order = [...REPORT_THEMES].sort((a, b) => (b.id === this.form.design) - (a.id === this.form.design));
+      for (const t of order) {
+        if (this.thumbs[t.id]) continue;
+        let url;
+        try {
+          [url] = await this.renderSample(t.id, "cover", 360);
+        } catch (e) {
+          console.warn("Prévia do design", t.id, e);
+          continue;
+        }
+        if (gen !== this.thumbsGen || this.overlay.style.display === "none") {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        this.thumbs[t.id] = url;
+        const el = this.overlay.querySelector(`[data-design="${t.id}"] .rb-design-thumb`);
+        if (el) {
+          el.classList.remove("loading");
+          el.innerHTML = `<img src="${url}" alt="Capa no design ${escapeHtml(t.name)}"/>`;
+        }
+      }
+    } finally {
+      if (gen === this.thumbsGen) this.thumbsBusy = false;
+    }
+  }
+
+  /** Capa, sumário e abertura de seção do design escolhido, em tamanho grande. */
+  async openDesignPreview(id = this.form.design) {
+    const dlg = this.overlay.querySelector(".rb-dialog");
+    dlg.querySelector(".rb-lightbox")?.remove();
+    const t = getTheme(id);
+    const box = document.createElement("div");
+    box.className = "rb-lightbox";
+    const idx = REPORT_THEMES.findIndex((x) => x.id === t.id);
+    box.innerHTML = `<div class="rb-lb-head">
+        <button type="button" class="rb-lb-nav" data-lb="prev" title="Design anterior">‹</button>
+        <div><b>${escapeHtml(t.name)}</b><span>${escapeHtml(t.desc)}</span></div>
+        <button type="button" class="rb-lb-nav" data-lb="next" title="Próximo design">›</button>
+        <span class="rb-lb-spacer"></span>
+        <button type="button" class="btn btn-primary btn-sm" data-lb="use">${t.id === this.form.design ? "✓ Design escolhido" : "Usar este design"}</button>
+        <button type="button" class="btn-close-modal" data-lb="close" aria-label="Fechar">&times;</button>
+      </div>
+      <div class="rb-lb-pages"><div class="rb-lb-loading"><div class="spinner"></div><span>Montando a prévia…</span></div></div>`;
+    dlg.appendChild(box);
+    const close = () => {
+      box.querySelectorAll("img").forEach((i) => URL.revokeObjectURL(i.src));
+      box.remove();
+      document.removeEventListener("keydown", onKey);
+    };
+    const go = (d) => {
+      close();
+      this.openDesignPreview(REPORT_THEMES[(idx + d + REPORT_THEMES.length) % REPORT_THEMES.length].id);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.stopPropagation(); close(); }
+      else if (e.key === "ArrowRight") go(1);
+      else if (e.key === "ArrowLeft") go(-1);
+    };
+    document.addEventListener("keydown", onKey);
+    box.addEventListener("click", (e) => {
+      const a = e.target.closest("[data-lb]")?.dataset.lb;
+      if (a === "close" || e.target === box) close();
+      else if (a === "prev") go(-1);
+      else if (a === "next") go(1);
+      else if (a === "use") {
+        this.setDesign(t.id);
+        close();
+      }
+    });
+    try {
+      const urls = await this.renderSample(t.id, "all", 1100);
+      if (!box.isConnected) return urls.forEach((u) => URL.revokeObjectURL(u));
+      const labels = ["Capa", "Sumário", "Abertura de seção"];
+      box.querySelector(".rb-lb-pages").innerHTML = urls.map((u, i) => `<figure><img src="${u}" alt="${labels[i]}"/><figcaption>${labels[i]}</figcaption></figure>`).join("");
+    } catch (e) {
+      box.querySelector(".rb-lb-pages").innerHTML = `<p class="rb-note">Não foi possível montar a prévia: ${escapeHtml(String(e?.message || e))}</p>`;
+    }
+  }
+
+  setDesign(id) {
+    this.form.design = getTheme(id).id;
+    this.overlay.querySelectorAll("[data-design]").forEach((b) => {
+      const on = b.dataset.design === this.form.design;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-checked", String(on));
+    });
   }
 
   bind() {
@@ -582,6 +763,7 @@ export class ReportBuilder {
         if (p.quality) this.form.quality = p.quality;
         if ("qr" in p) this.form.qr = Boolean(p.qr);
         if (p.qrCols) this.form.qrCols = p.qrCols;
+        if (p.design) this.form.design = getTheme(p.design).id;
         if ("scoreOn" in p) this.scoreOn = Boolean(p.scoreOn);
         if (p.scoreBarema && this.baremas.some((b) => b.id === p.scoreBarema)) this.scoreBarema = p.scoreBarema;
         this.render();
@@ -726,6 +908,14 @@ export class ReportBuilder {
       this.close();
       this.onEditProfile && this.onEditProfile();
     });
+    o.querySelectorAll("[data-design]").forEach((b) =>
+      b.addEventListener("click", () => this.setDesign(b.dataset.design))
+    );
+    o.querySelectorAll("[data-design]").forEach((b) =>
+      b.addEventListener("dblclick", () => this.openDesignPreview(b.dataset.design))
+    );
+    o.querySelector('[data-x="design-preview"]')?.addEventListener("click", () => this.openDesignPreview());
+    o.querySelector('[data-x="thumbs-refresh"]')?.addEventListener("click", () => this.ensureThumbs(true));
     o.querySelector('[data-x="generate"]').addEventListener("click", () => this.generate());
   }
 
@@ -751,7 +941,7 @@ export class ReportBuilder {
   snapshot() {
     const sel = {};
     for (const [k, v] of Object.entries(this.sel)) if (v.size) sel[k] = [...v];
-    return { sel, from: this.from, to: this.to, order: this.order, orderV: 2, title: this.form.title, includeResumo: this.form.includeResumo, includeFoto: this.form.includeFoto, pages: this.form.pages, quality: this.form.quality, qr: this.form.qr, qrCols: this.form.qrCols, scoreOn: this.scoreOn, scoreBarema: this.scoreBarema };
+    return { sel, from: this.from, to: this.to, order: this.order, orderV: 2, title: this.form.title, includeResumo: this.form.includeResumo, includeFoto: this.form.includeFoto, pages: this.form.pages, quality: this.form.quality, qr: this.form.qr, qrCols: this.form.qrCols, design: this.form.design, scoreOn: this.scoreOn, scoreBarema: this.scoreBarema };
   }
 
   async generate() {
@@ -803,6 +993,7 @@ export class ReportBuilder {
         compress: this.form.quality === "compact",
         qr: this.form.qr,
         qrCols: this.form.qrCols,
+        design: this.form.design,
         sections: secs,
         score: sd?.score?.groups?.length ? sd.score : null,
         scoreAt,

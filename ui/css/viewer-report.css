@@ -543,3 +543,47 @@ body.sorting-active, body.sorting-active * { cursor: grabbing !important; user-s
 }
 .rb-score-sum span i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
 .rb-score-sum span b { color: var(--text-primary); }
+
+/* ---------- Design do PDF (temas) ---------- */
+.rb-design-actions { display: inline-flex; gap: 14px; text-transform: none; letter-spacing: 0; }
+.rb-designs { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 12px; }
+.rb-design {
+  display: flex; flex-direction: column; gap: 6px; padding: 8px 8px 10px; text-align: left;
+  border: 1.5px solid var(--border-light); border-radius: 12px; background: var(--surface-bg);
+  cursor: pointer; transition: border-color .15s, box-shadow .15s, transform .15s; color: var(--text-primary);
+}
+.rb-design:hover { border-color: color-mix(in srgb, var(--primary) 45%, var(--border-light)); transform: translateY(-2px); }
+.rb-design.on { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent); }
+.rb-design-thumb {
+  position: relative; display: block; aspect-ratio: 595 / 842; border-radius: 6px; overflow: hidden;
+  background: #fff; box-shadow: 0 2px 10px rgba(15, 23, 42, .14), 0 0 0 1px rgba(15, 23, 42, .06);
+}
+.rb-design-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* enquanto a miniatura não chega: faixas com as cores do tema + brilho passando */
+.rb-design-thumb.loading { background: linear-gradient(180deg, var(--sw1) 0 34%, #fff 34% 100%); }
+.rb-design-thumb.loading::before { content: ""; position: absolute; left: 12%; right: 30%; top: 46%; height: 6%; border-radius: 3px; background: var(--sw2); opacity: .5; box-shadow: 0 14px 0 -2px var(--sw3), 0 26px 0 -3px #e2e8f0; }
+.rb-design-thumb.loading i { position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, .55) 50%, transparent 70%); background-size: 220% 100%; animation: rbShimmer 1.3s linear infinite; }
+@keyframes rbShimmer { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+.rb-design-name { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: calc(12.5px * var(--font-scale, 1)); }
+.rb-design-dots { display: inline-flex; }
+.rb-design-dots i { width: 9px; height: 9px; border-radius: 50%; margin-right: -3px; border: 1.5px solid var(--surface-bg); }
+.rb-design-desc { font-size: calc(10.5px * var(--font-scale, 1)); line-height: 1.35; color: var(--text-muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.rb-design.on .rb-design-name { color: var(--primary); }
+
+/* prévia grande */
+.rb-lightbox {
+  position: absolute; inset: 0; z-index: 30; display: flex; flex-direction: column;
+  background: rgba(15, 23, 42, .92); backdrop-filter: blur(6px); animation: modalIn .2s ease-out;
+}
+.rb-lb-head { display: flex; align-items: center; gap: 12px; padding: 14px 20px; color: #fff; }
+.rb-lb-head b { display: block; font-size: 17px; }
+.rb-lb-head span { font-size: 12.5px; color: rgba(255, 255, 255, .7); }
+.rb-lb-spacer { flex: 1; }
+.rb-lb-head .btn-close-modal { color: rgba(255, 255, 255, .8); }
+.rb-lb-nav { width: 34px; height: 34px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .25); background: rgba(255, 255, 255, .08); color: #fff; font-size: 20px; line-height: 1; cursor: pointer; }
+.rb-lb-nav:hover { background: rgba(255, 255, 255, .18); }
+.rb-lb-pages { flex: 1; min-height: 0; display: flex; gap: 22px; justify-content: center; align-items: center; padding: 6px 24px 24px; overflow: auto; }
+.rb-lb-pages figure { margin: 0; height: 100%; max-height: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; }
+.rb-lb-pages img { height: calc(100% - 26px); max-width: 100%; object-fit: contain; border-radius: 4px; box-shadow: 0 18px 40px rgba(0, 0, 0, .45); background: #fff; }
+.rb-lb-pages figcaption { color: rgba(255, 255, 255, .75); font-size: 12px; }
+.rb-lb-loading { display: flex; flex-direction: column; align-items: center; gap: 12px; color: rgba(255, 255, 255, .8); }

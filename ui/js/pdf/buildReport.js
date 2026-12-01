@@ -5,13 +5,14 @@
 
 import { api } from "../api.js";
 import { PHOTO_ASPECT, PHOTO_FOCUS_Y } from "../components/profile.js";
+import { getTheme } from "./themes.js";
 
 const A4 = [595.28, 841.89];
 const M = 56; // margem lateral
 const FOOT_H = 34; // área reservada ao rodapé
 const STAMP_H = 30; // faixa superior nas páginas de comprovante
 
-const C = {
+const BASE_C = {
   ink: "#0f172a",
   text: "#334155",
   muted: "#64748b",
@@ -38,6 +39,12 @@ const mix = (a, b, t) => {
 const shade = (h, t) => {
   const n = parseInt(h.slice(1), 16), d = 0x0f172a;
   const ch = (sh) => Math.round(((n >> sh) & 255) * (1 - t) + ((d >> sh) & 255) * t);
+  return "#" + [16, 8, 0].map((sh) => ch(sh).toString(16).padStart(2, "0")).join("");
+};
+/** Cor `h` clareada em direção ao branco (t = 0 → igual, 1 → branco). */
+const tint = (h, t) => {
+  const n = parseInt(h.slice(1), 16);
+  const ch = (sh) => Math.round(((n >> sh) & 255) * (1 - t) + 255 * t);
   return "#" + [16, 8, 0].map((sh) => ch(sh).toString(16).padStart(2, "0")).join("");
 };
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -86,6 +93,8 @@ export function getCategoryEmoji(nameOrKey) {
  *  - sections: [{ name, color, items: [{ ano, tipo, title, meta, qualis, path }] }]
  *  - firstPageOnly: anexa só a 1ª página de cada comprovante
  *  - qr: adiciona no fim uma seção com QR codes dos itens que têm link (`item.url`); qrCols: colunas da grade
+ *  - design: id do tema (ver themes.js; padrão "moderno")
+ *  - sample: prévia do design (itens sem comprovante aparecem com página fictícia)
  *  - version, onProgress({ done, total, label })
  * @returns {Promise<{ bytes: Uint8Array, pages: number, attached: number, failed: string[] }>}
  */
@@ -95,8 +104,12 @@ export async function buildReport(cfg) {
   const now = new Date();
   const today = `${pad2(now.getDate())}/${pad2(now.getMonth() + 1)}/${now.getFullYear()}`;
 
+  // ---------- design (tema) ----------
+  const T = getTheme(cfg.design);
+  const C = { ...BASE_C, ...T.colors };
+
   // ---------- fontes ----------
-  const F = await loadFonts(doc, StandardFonts);
+  const F = await loadFonts(doc, StandardFonts, T.fonts);
   const safe = makeSanitizer(F);
 
   // ---------- helpers de desenho ----------
@@ -111,13 +124,14 @@ export async function buildReport(cfg) {
     return s.trimEnd() + "…";
   };
   const rrect = (page, x, yTop, w, h, r, opts) => {
-    r = Math.min(r, w / 2, h / 2);
+    r = Math.min(r * T.round, w / 2, h / 2);
     page.drawSvgPath(
       `M ${r} 0 H ${w - r} Q ${w} 0 ${w} ${r} V ${h - r} Q ${w} ${h} ${w - r} ${h} H ${r} Q 0 ${h} 0 ${h - r} V ${r} Q 0 0 ${r} 0 Z`,
       { x, y: yTop, ...opts }
     );
   };
   const gradient = (page, x, y, w, h, from, to, steps = 90) => {
+    if (T.flat) return page.drawRectangle({ x, y, width: w, height: h, color: hex(from) });
     const sw = w / steps;
     for (let i = 0; i < steps; i++) page.drawRectangle({ x: x + i * sw, y, width: sw + 0.6, height: h, color: mix(from, to, i / (steps - 1)) });
   };
@@ -147,6 +161,22 @@ export async function buildReport(cfg) {
   const addUri = (page, rect, url) =>
     pushAnnot(page, { Type: "Annot", Subtype: "Link", Rect: rect, Border: [0, 0, 0], A: { Type: "Action", S: "URI", URI: PDFString.of(url) } });
   const chipLinks = []; // chips da capa -> seção (destino conhecido só no fim)
+  // texto com espaçamento entre letras (rótulos em caixa alta)
+  const tracked = (page, s, x, y, o = {}, sp = 1.6) => {
+    page.pushOperators(PDFLib.setCharacterSpacing(sp));
+    text(page, s, x, y, o);
+    page.pushOperators(PDFLib.setCharacterSpacing(0));
+  };
+  const trackedW = (s, font, size, sp = 1.6) => width(s, font, size) + sp * Math.max(0, [...safe(String(s), font)].length - 1);
+  const centered = (p, s, y, o = {}) => text(p, s, A4[0] / 2 - width(s, o.font || F.reg, o.size || 10) / 2, y, o);
+  const centeredTracked = (p, s, y, o = {}, sp = 1.6) => tracked(p, s, A4[0] / 2 - trackedW(s, o.font || F.reg, o.size || 10, sp) / 2, y, o, sp);
+  const hline = (p, x1, x2, y, th = 0.6, color = C.line) => p.drawLine({ start: { x: x1, y }, end: { x: x2, y }, thickness: th, color: hex(color) });
+  const doubleRule = (p, x1, x2, y, color = C.ink) => {
+    hline(p, x1, x2, y, 1.3, color);
+    hline(p, x1, x2, y - 3.2, 0.45, color);
+  };
+  const diamond = (p, cx, cy, r, color) => p.drawSvgPath(`M 0 ${-r} L ${r} 0 L 0 ${r} L ${-r} 0 Z`, { x: cx, y: cy, color: hex(color) });
+  const findRow = (rows, re) => rows.find(([k]) => re.test(k));
 
   let logo = null;
   try {
@@ -156,14 +186,14 @@ export async function buildReport(cfg) {
   let photo = null;
   if (cfg.profile.photo) {
     try {
-      photo = await doc.embedJpg(await preparePhoto(cfg.profile.photo));
+      photo = await doc.embedJpg(await preparePhoto(cfg.profile.photo, T.grayPhoto));
     } catch { }
   }
 
   // Pre-renderização e embutimento de emojis em alta resolução via Canvas
   const emojiCache = new Map();
   async function embedEmoji(emoji, size = 128) {
-    if (!emoji) return null;
+    if (!emoji || !T.emoji) return null;
     if (emojiCache.has(emoji)) return emojiCache.get(emoji);
     try {
       const canvas = document.createElement("canvas");
@@ -186,7 +216,10 @@ export async function buildReport(cfg) {
     }
   }
 
-  const sections = cfg.sections.filter((s) => s.items.length);
+  // cópia das seções com as cores do tema (sem alterar as do chamador)
+  const sections = cfg.sections
+    .filter((s) => s.items.length)
+    .map((s, i) => ({ ...s, color: T.sectionColor ? T.sectionColor(i, s.color) : s.color }));
   for (const s of sections) {
     const t = {};
     for (const it of s.items) t[it.tipo || "Sem tipo"] = (t[it.tipo || "Sem tipo"] || 0) + 1;
@@ -220,7 +253,8 @@ export async function buildReport(cfg) {
   // =====================================================================
   // 1. CAPA
   // =====================================================================
-  {
+  if (T.cover !== "moderno") await drawThemedCover();
+  else {
     const p = doc.addPage(A4);
     const [W, H] = A4;
     const bandH = 430;
@@ -770,17 +804,20 @@ export async function buildReport(cfg) {
     // ----- página de lista -----
     let p = doc.addPage(A4);
     const [W, H] = A4;
+    const withFile = s.items.filter((i) => i.path).length;
+    const withoutFile = s.items.length - withFile;
+    const countSummary = withoutFile > 0 && !cfg.sample
+      ? `${plural(s.items.length, "documento", "documentos")} · ${withoutFile} sem comprovante`
+      : plural(s.items.length, "documento", "documentos");
+    let y;
+    if (T.section !== "band") y = drawSectionOpener(p, s, num, countSummary);
+    else {
     gradient(p, 0, H - 150, W, 150, s.color, shade(s.color, 0.55), 60);
     p.drawCircle({ x: W - 70, y: H - 40, size: 110, color: hex(C.white), opacity: 0.08 });
     text(p, pad2(num), M, H - 92, { font: F.bold, size: 54, color: C.white, opacity: 0.9 });
     const nx = M + width(pad2(num), F.bold, 54) + 18;
     text(p, `SEÇÃO ${num}`, nx, H - 62, { font: F.semi, size: 9, color: C.white, opacity: 0.8 });
     text(p, ellipsize(s.name, F.bold, 24, W - nx - M - 90), nx, H - 90, { font: F.bold, size: 24, color: C.white });
-    const withFile = s.items.filter((i) => i.path).length;
-    const withoutFile = s.items.length - withFile;
-    const countSummary = withoutFile > 0
-      ? `${plural(s.items.length, "documento", "documentos")} · ${withoutFile} sem comprovante`
-      : plural(s.items.length, "documento", "documentos");
     text(p, countSummary, nx, H - 110, { size: 10, color: C.white, opacity: 0.85 });
 
     // Emoji relativamente grande da classe no banner da seção (sem caixa ao redor)
@@ -792,8 +829,8 @@ export async function buildReport(cfg) {
       const emY = H - 105;
       p.drawImage(secEmImg, { x: emX, y: emY, width: emSize, height: emSize });
     }
-
-    let y = H - 180;
+    y = H - 180;
+    }
     const colX = M + 46;
     const statusW = 74;
     const colW = W - colX - M - statusW - 8;
@@ -1124,11 +1161,508 @@ export async function buildReport(cfg) {
   }
 
   function pageHeader(p, title, sub) {
+    if (T.header !== "moderno") return themedHeader(p, title, sub);
     const [W, H] = A4;
     text(p, title, M, H - 76, { font: F.bold, size: 22, color: C.ink });
     if (sub) text(p, sub, M, H - 94, { size: 10, color: C.muted });
     gradient(p, M, H - 108, 80, 3, C.indigo, C.cyan, 20);
     return H - 136;
+  }
+
+  // =====================================================================
+  // DESIGNS: capa, abertura de seção, cabeçalho e sumário de cada tema (themes.js)
+  // =====================================================================
+  function coverData() {
+    const totalWithoutFile = totalItems - totalFiles;
+    const contentLabel = totalWithoutFile > 0 && !cfg.sample
+      ? `${plural(totalItems, "documento", "documentos")} · ${totalWithoutFile} sem comprovante`
+      : plural(totalItems, "documento", "documentos");
+    const rows = [
+      ...(cfg.profile.rows || []),
+      ...(score
+        ? [
+          ["Barema", score.barema],
+          ["Pontuação", `${fmtPts(score.totalCapped)} pts${scorePct != null ? ` · meta ${fmtPts(score.goal)} pts (${scorePct}%)` : ""}`],
+        ]
+        : []),
+      ["Período", cfg.periodLabel],
+      ["Conteúdo", contentLabel],
+    ].filter((r) => r[1]);
+    const isPreview = /pré-visualização|preview/i.test(cfg.subtitle || "");
+    return { rows, contentLabel, subtitle: isPreview ? "" : cfg.subtitle || "", title: cfg.title || "Comprovantes do Currículo Lattes", nome: cfg.profile.nome || "" };
+  }
+
+  async function drawThemedCover() {
+    const p = doc.addPage(A4);
+    const d = coverData();
+    if (T.cover === "clean") coverClean(p, d);
+    else if (T.cover === "academico") coverAcademico(p, d);
+    else if (T.cover === "executivo") coverExecutivo(p, d);
+    else if (T.cover === "editorial") coverEditorial(p, d);
+    else coverOficio(p, d);
+  }
+
+  // ----- Clean: branco, leve, um acento -----
+  function coverClean(p, d) {
+    const [W, H] = A4;
+    if (logo) {
+      const s = logo.scaleToFit(20, 20);
+      p.drawImage(logo, { x: M, y: H - 60, width: s.width, height: s.height });
+    }
+    tracked(p, "LATTES MANAGER", M + 28, H - 54, { font: F.semi, size: 7.5, color: C.muted }, 2);
+    const em = `Emitido em ${today}`;
+    text(p, em, W - M - width(em, F.reg, 8.5), H - 54, { size: 8.5, color: C.faint });
+    hline(p, M, W - M, H - 74, 0.5);
+
+    let textW = W - 2 * M;
+    if (photo) {
+      const PW = 100, PH = PW / PHOTO_ASPECT;
+      p.drawImage(photo, { x: W - M - PW, y: H - 118 - PH, width: PW, height: PH });
+      textW -= PW + 34;
+    }
+    let y = H - 150;
+    tracked(p, "DOSSIÊ DE COMPROVANTES", M, y, { font: F.semi, size: 7.5, color: C.indigo }, 2.2);
+    y -= 44;
+    for (const l of wrap(d.title, F.light, 34, textW).slice(0, 4)) {
+      text(p, l, M, y, { font: F.light, size: 34, color: C.ink });
+      y -= 40;
+    }
+    p.drawRectangle({ x: M, y: y + 6, width: 34, height: 2.4, color: hex(C.indigo) });
+    y -= 26;
+    for (const l of wrap(d.nome, F.semi, 16, textW).slice(0, 2)) {
+      text(p, l, M, y, { font: F.semi, size: 16, color: C.ink });
+      y -= 21;
+    }
+    for (const l of wrap(d.subtitle, F.reg, 9.5, textW).slice(0, 2)) {
+      text(p, l, M, y, { size: 9.5, color: C.muted });
+      y -= 13;
+    }
+
+    // dados em duas colunas, sem caixa
+    const colW = (W - 2 * M - 34) / 2;
+    let ry = Math.min(y - 64, 470);
+    d.rows.forEach(([k, v], i) => {
+      const col = i % 2;
+      if (col === 0 && i > 0) ry -= 40;
+      if (ry < FOOT_H + 120) return;
+      const x = M + col * (colW + 34);
+      hline(p, x, x + colW, ry + 15, 0.5);
+      tracked(p, k.toUpperCase(), x, ry + 3, { font: F.semi, size: 6.6, color: C.faint }, 1.2);
+      text(p, ellipsize(v, F.reg, 10, colW), x, ry - 11, { size: 10, color: C.ink });
+    });
+
+    // seções incluídas: lista numerada em duas colunas
+    let sy = ry - 54;
+    if (sy > FOOT_H + 60) {
+      tracked(p, "SEÇÕES", M, sy + 18, { font: F.semi, size: 6.6, color: C.faint }, 1.2);
+      sections.forEach((s, i) => {
+        const col = i % 2;
+        if (col === 0 && i > 0) sy -= 18;
+        if (sy < FOOT_H + 30) return;
+        const x = M + col * (colW + 34);
+        const n = T.num(i + 1);
+        text(p, n, x, sy, { font: F.semi, size: 9, color: C.indigo });
+        const nm = ellipsize(s.name, F.reg, 9.5, colW - 60);
+        text(p, nm, x + 22, sy, { size: 9.5, color: C.ink });
+        const c = String(s.items.length);
+        text(p, c, x + colW - width(c, F.reg, 9), sy, { size: 9, color: C.muted });
+        chipLinks.push({ page: p, rect: [x, sy - 4, x + colW, sy + 11], s });
+      });
+    }
+  }
+
+  // ----- Acadêmico: capa de tese, centralizada, com moldura e filetes -----
+  function coverAcademico(p, d) {
+    const [W, H] = A4;
+    p.drawRectangle({ x: 34, y: 42, width: W - 68, height: H - 76, borderColor: hex(C.ink), borderWidth: 1.2 });
+    p.drawRectangle({ x: 39, y: 47, width: W - 78, height: H - 86, borderColor: hex(C.ink), borderWidth: 0.4 });
+
+    const inst = findRow(d.rows, /institui/i)?.[1];
+    const unid = findRow(d.rows, /centro|unidade/i)?.[1];
+    const dept = findRow(d.rows, /departamento/i)?.[1];
+    const used = new Set(["Instituição", "Centro / unidade", "Departamento"]);
+    let y = H - 92;
+    for (const l of wrap((inst || "Currículo Lattes").toUpperCase(), F.bold, 11.5, W - 160).slice(0, 2)) {
+      centered(p, l, y, { font: F.bold, size: 11.5, color: C.ink });
+      y -= 15;
+    }
+    for (const t of [unid, dept].filter(Boolean)) {
+      centered(p, ellipsize(t, F.reg, 10, W - 160), y, { size: 10, color: C.text });
+      y -= 14;
+    }
+    y -= 8;
+    doubleRule(p, W / 2 - 110, W / 2 + 110, y);
+    y -= 44;
+
+    if (photo) {
+      const PW = 80, PH = PW / PHOTO_ASPECT;
+      p.drawRectangle({ x: W / 2 - PW / 2 - 4, y: y - PH - 4, width: PW + 8, height: PH + 8, borderColor: hex(C.ink), borderWidth: 0.6 });
+      p.drawImage(photo, { x: W / 2 - PW / 2, y: y - PH, width: PW, height: PH });
+      y -= PH + 34;
+    } else y -= 30;
+
+    if (d.nome) {
+      for (const l of wrap(d.nome.toUpperCase(), F.semi, 13, W - 160).slice(0, 2)) {
+        centeredTracked(p, l, y, { font: F.semi, size: 13, color: C.ink }, 1.2);
+        y -= 18;
+      }
+    }
+    y = Math.min(y - 40, H / 2 + 10);
+    for (const l of wrap(d.title, F.bold, 24, W - 170).slice(0, 4)) {
+      centered(p, l, y, { font: F.bold, size: 24, color: C.ink });
+      y -= 30;
+    }
+    y -= 2;
+    diamond(p, W / 2, y + 4, 3.2, C.indigo);
+    hline(p, W / 2 - 60, W / 2 - 10, y + 4, 0.5, C.ink);
+    hline(p, W / 2 + 10, W / 2 + 60, y + 4, 0.5, C.ink);
+    y -= 20;
+    for (const l of wrap(d.subtitle, F.italic, 11, W - 190).slice(0, 3)) {
+      centered(p, l, y, { font: F.italic, size: 11, color: C.muted });
+      y -= 15;
+    }
+
+    // demais dados, centralizados ("Rótulo: valor")
+    const rest = d.rows.filter(([k]) => !used.has(k));
+    let ry = Math.min(y - 30, 250);
+    for (const [k, v] of rest) {
+      if (ry < 150) break;
+      const s = `${k}: `;
+      const vv = ellipsize(v, F.reg, 9.5, W - 200 - width(s, F.semi, 9.5));
+      const tw = width(s, F.semi, 9.5) + width(vv, F.reg, 9.5);
+      text(p, s, W / 2 - tw / 2, ry, { font: F.semi, size: 9.5, color: C.muted });
+      text(p, vv, W / 2 - tw / 2 + width(s, F.semi, 9.5), ry, { size: 9.5, color: C.text });
+      ry -= 14;
+    }
+    centered(p, String(now.getFullYear()), 104, { font: F.bold, size: 13, color: C.ink });
+    centered(p, `Emitido em ${today}`, 88, { font: F.italic, size: 9, color: C.muted });
+  }
+
+  // ----- Executivo: capa azul-marinho com dourado -----
+  function coverExecutivo(p, d) {
+    const [W, H] = A4;
+    const navy = C.navy || "#0b1730", gold = C.gold || "#c9a227";
+    p.drawRectangle({ x: 0, y: 0, width: W, height: H, color: hex(navy) });
+    for (let i = 0; i < 16; i++) {
+      p.drawLine({ start: { x: W - 230 + i * 15, y: H }, end: { x: W, y: H - 230 + i * 15 }, thickness: 0.5, color: hex(gold), opacity: 0.16 });
+    }
+    if (logo) {
+      const s = logo.scaleToFit(24, 24);
+      p.drawImage(logo, { x: M, y: H - 66, width: s.width, height: s.height });
+    }
+    tracked(p, "LATTES MANAGER", M + 32, H - 58, { font: F.bold, size: 8, color: gold }, 2.4);
+    let textW = W - 2 * M;
+    if (photo) {
+      const PW = 112, PH = PW / PHOTO_ASPECT, fx = W - M - PW, fTop = H - 120;
+      p.drawRectangle({ x: fx - 5, y: fTop - PH - 5, width: PW + 10, height: PH + 10, borderColor: hex(gold), borderWidth: 0.9 });
+      p.drawImage(photo, { x: fx, y: fTop - PH, width: PW, height: PH });
+      textW -= PW + 34;
+    }
+    p.drawRectangle({ x: M - 26, y: H - 330, width: 4, height: 190, color: hex(gold) });
+    let y = H - 150;
+    tracked(p, "DOSSIÊ DE COMPROVANTES", M, y, { font: F.semi, size: 8, color: gold }, 2.2);
+    y -= 42;
+    for (const l of wrap(d.title, F.display, 30, textW).slice(0, 4)) {
+      text(p, l, M, y, { font: F.display, size: 30, color: C.white });
+      y -= 36;
+    }
+    p.drawRectangle({ x: M, y: y + 10, width: 48, height: 2, color: hex(gold) });
+    y -= 22;
+    for (const l of wrap(d.nome, F.semi, 17, textW).slice(0, 2)) {
+      text(p, l, M, y, { font: F.semi, size: 17, color: C.white });
+      y -= 22;
+    }
+    for (const l of wrap(d.subtitle, F.reg, 9.5, textW).slice(0, 2)) {
+      text(p, l, M, y, { size: 9.5, color: C.white, opacity: 0.65 });
+      y -= 13;
+    }
+    text(p, `Emitido em ${today}`, M, y - 8, { font: F.italic, size: 9.5, color: gold });
+
+    // painel inferior com os dados
+    const colW = (W - 2 * M - 56) / 2;
+    const nLines = Math.ceil(d.rows.length / 2);
+    const panelH = 34 + nLines * 34;
+    const panelTop = FOOT_H + 24 + panelH;
+    p.drawRectangle({ x: M - 12, y: FOOT_H + 24, width: W - 2 * M + 24, height: panelH, color: hex(C.violet) });
+    p.drawRectangle({ x: M - 12, y: panelTop - 2, width: W - 2 * M + 24, height: 2, color: hex(gold) });
+    d.rows.forEach(([k, v], i) => {
+      const col = i % 2, line = Math.floor(i / 2);
+      const x = M + 10 + col * (colW + 36), ry = panelTop - 26 - line * 34;
+      tracked(p, k.toUpperCase(), x, ry, { font: F.semi, size: 6.6, color: gold }, 1.2);
+      text(p, ellipsize(v, F.reg, 10, colW), x, ry - 14, { size: 10, color: C.white });
+    });
+    // seções (contorno dourado), acima do painel
+    let cx = M, cy = panelTop + 24;
+    const chips = [];
+    for (const s of sections) {
+      const label = `${s.name}  ${s.items.length}`;
+      const w = width(label, F.semi, 8.5) + 20;
+      if (cx + w > W - M) { cx = M; cy += 24; }
+      chips.push({ s, label, x: cx, w, row: cy });
+      cx += w + 8;
+    }
+    const maxRow = chips.length ? chips[chips.length - 1].row : cy;
+    for (const c of chips) {
+      const yy = panelTop + 24 + (maxRow - c.row); // primeira linha no alto
+      if (yy > y - 30) continue;
+      rrect(p, c.x, yy + 14, c.w, 19, 9.5, { borderColor: hex(gold), borderWidth: 0.7, borderOpacity: 0.8 });
+      text(p, c.label, c.x + 10, yy, { font: F.semi, size: 8.5, color: C.white });
+      chipLinks.push({ page: p, rect: [c.x, yy - 5, c.x + c.w, yy + 14], s: c.s });
+    }
+  }
+
+  // ----- Editorial: tipografia enorme, preto e coral -----
+  function coverEditorial(p, d) {
+    const [W, H] = A4;
+    const coral = C.coral || C.indigo;
+    p.drawRectangle({ x: 0, y: H - 9, width: W, height: 9, color: hex(coral) });
+    tracked(p, "LATTES MANAGER", M, H - 42, { font: F.display, size: 10, color: C.ink }, 2.6);
+    const ed = `DOSSIÊ · ${today}`;
+    tracked(p, ed, W - M - trackedW(ed, F.semi, 8, 1.4), H - 42, { font: F.semi, size: 8, color: C.muted }, 1.4);
+    hline(p, M, W - M, H - 54, 2, C.ink);
+
+    let y = H - 108;
+    for (const l of wrap(d.title.toUpperCase(), F.display, 42, W - 2 * M).slice(0, 3)) {
+      text(p, l, M, y, { font: F.display, size: 42, color: C.ink });
+      y -= 44;
+    }
+    p.drawRectangle({ x: M, y: y + 18, width: 70, height: 8, color: hex(coral) });
+    y -= 22;
+    for (const l of wrap(d.nome, F.italic, 24, W - 2 * M).slice(0, 2)) {
+      text(p, l, M, y, { font: F.italic, size: 24, color: C.ink });
+      y -= 28;
+    }
+
+    // coluna da direita: foto P&B com bloco coral deslocado (ou o total de documentos)
+    const colTop = y - 22;
+    const rightW = 176;
+    const leftW = W - 2 * M - rightW - 28;
+    if (photo) {
+      const PW = rightW, PH = Math.min(PW / PHOTO_ASPECT, colTop - FOOT_H - 150);
+      const px = W - M - PW;
+      p.drawRectangle({ x: px + 10, y: colTop - PH - 10, width: PW, height: PH, color: hex(coral) });
+      p.drawImage(photo, { x: px, y: colTop - PH, width: PW, height: PH });
+    } else {
+      const n = String(totalItems);
+      text(p, n, W - M - width(n, F.display, 96), colTop - 84, { font: F.display, size: 96, color: coral });
+      const lab = "DOCUMENTOS";
+      tracked(p, lab, W - M - trackedW(lab, F.bold, 9, 2), colTop - 104, { font: F.bold, size: 9, color: C.ink }, 2);
+    }
+    // coluna da esquerda: dados
+    let ry = colTop - 4;
+    for (const [k, v] of d.rows) {
+      if (ry < FOOT_H + 130) break;
+      tracked(p, k.toUpperCase(), M, ry, { font: F.bold, size: 6.8, color: coral }, 1.4);
+      const lines = wrap(v, F.reg, 10, leftW).slice(0, 2);
+      lines.forEach((l, i) => text(p, l, M, ry - 13 - i * 12, { size: 10, color: C.ink }));
+      ry -= 20 + lines.length * 12;
+      hline(p, M, M + leftW, ry + 8, 0.5);
+    }
+    // seções no rodapé da capa, em três colunas
+    const baseY = FOOT_H + 92;
+    hline(p, M, W - M, baseY + 22, 2, C.ink);
+    const cw = (W - 2 * M - 24) / 3;
+    sections.slice(0, 6).forEach((s, i) => {
+      const x = M + (i % 3) * (cw + 12), yy = baseY - Math.floor(i / 3) * 34;
+      text(p, T.num(i + 1), x, yy - 6, { font: F.display, size: 20, color: s.color });
+      text(p, ellipsize(s.name, F.bold, 9, cw - 40), x + 34, yy, { font: F.bold, size: 9, color: C.ink });
+      text(p, plural(s.items.length, "documento", "documentos"), x + 34, yy - 12, { size: 8, color: C.muted });
+      chipLinks.push({ page: p, rect: [x, yy - 16, x + cw, yy + 14], s });
+    });
+  }
+
+  // ----- Ofício: documento oficial em preto e branco, com tabelas -----
+  function coverOficio(p, d) {
+    const [W, H] = A4;
+    const CW = W - 2 * M;
+    const box = (x, yTop, w, h, fill) => p.drawRectangle({ x, y: yTop - h, width: w, height: h, borderColor: hex(C.ink), borderWidth: 0.8, ...(fill ? { color: hex(fill) } : {}) });
+    // cabeçalho
+    const top = H - 46, hh = 60;
+    box(M, top, CW, hh);
+    if (logo) {
+      const s = logo.scaleToFit(38, 38);
+      p.drawImage(logo, { x: M + 11, y: top - hh / 2 - s.height / 2, width: s.width, height: s.height });
+    }
+    p.drawLine({ start: { x: M + 60, y: top }, end: { x: M + 60, y: top - hh }, thickness: 0.8, color: hex(C.ink) });
+    text(p, "LATTES MANAGER", M + 72, top - 24, { font: F.bold, size: 12, color: C.ink });
+    text(p, "Sistema de gestão e comprovação do Currículo Lattes", M + 72, top - 39, { size: 8.5, color: C.muted });
+    const em = `Emitido em ${today}`;
+    text(p, em, M + CW - 10 - width(em, F.reg, 8.5), top - 24, { size: 8.5, color: C.ink });
+    const pg = "Documento gerado eletronicamente";
+    text(p, pg, M + CW - 10 - width(pg, F.reg, 7.5), top - 39, { size: 7.5, color: C.muted });
+
+    let y = top - hh - 42;
+    for (const l of wrap(d.title.toUpperCase(), F.bold, 15, CW - 40).slice(0, 3)) {
+      centered(p, l, y, { font: F.bold, size: 15, color: C.ink });
+      y -= 19;
+    }
+    for (const l of wrap(d.subtitle, F.reg, 9, CW - 60).slice(0, 2)) {
+      centered(p, l, y, { size: 9, color: C.muted });
+      y -= 12;
+    }
+    y -= 18;
+
+    // quadro 1: identificação
+    const head = (label) => {
+      box(M, y, CW, 18, C.soft);
+      text(p, label, M + 8, y - 12.5, { font: F.bold, size: 8.5, color: C.ink });
+      y -= 18;
+    };
+    head("1. IDENTIFICAÇÃO");
+    const rows = [["Nome", d.nome], ...d.rows].filter((r) => r[1]);
+    const rowH = 19, labW = 128;
+    const photoW = photo ? 92 : 0;
+    const valW = CW - labW - photoW;
+    const maxRows = Math.max(1, Math.floor((y - 330) / rowH));
+    const shown = rows.slice(0, maxRows);
+    const tableTop = y;
+    for (const [k, v] of shown) {
+      box(M, y, labW, rowH, C.soft);
+      box(M + labW, y, valW, rowH);
+      text(p, ellipsize(k, F.bold, 8, labW - 12), M + 6, y - 13, { font: F.bold, size: 8, color: C.ink });
+      text(p, ellipsize(v, F.reg, 8.5, valW - 12), M + labW + 6, y - 13, { size: 8.5, color: C.text });
+      y -= rowH;
+    }
+    if (photo) {
+      const h = Math.max(tableTop - y, photoW / PHOTO_ASPECT + 8);
+      box(M + labW + valW, tableTop, photoW, h);
+      const PW = photoW - 10, PH = Math.min(PW / PHOTO_ASPECT, h - 10);
+      p.drawImage(photo, { x: M + labW + valW + 5, y: tableTop - 5 - PH, width: PW, height: PH });
+      y = Math.min(y, tableTop - h);
+    }
+    y -= 22;
+
+    // quadro 2: conteúdo
+    head("2. CONTEÚDO DO DOSSIÊ");
+    const cols = [CW - 220, 110, 110];
+    const cell = (x, w, s, bold = false, fill = null, alignRight = false) => {
+      box(x, y, w, rowH, fill);
+      const f = bold ? F.bold : F.reg;
+      const t = ellipsize(s, f, 8.5, w - 12);
+      text(p, t, alignRight ? x + w - 6 - width(t, f, 8.5) : x + 6, y - 13, { font: f, size: 8.5, color: C.ink });
+    };
+    cell(M, cols[0], "Seção", true, C.soft);
+    cell(M + cols[0], cols[1], "Documentos", true, C.soft, true);
+    cell(M + cols[0] + cols[1], cols[2], "Com comprovante", true, C.soft, true);
+    y -= rowH;
+    for (const [i, s] of sections.entries()) {
+      if (y - rowH * 2 < FOOT_H + 50) break;
+      cell(M, cols[0], `${i + 1}. ${s.name}`);
+      cell(M + cols[0], cols[1], String(s.items.length), false, null, true);
+      const wf = cfg.sample ? s.items.length : s.items.filter((it) => it.path).length;
+      cell(M + cols[0] + cols[1], cols[2], String(wf), false, null, true);
+      chipLinks.push({ page: p, rect: [M, y - rowH, M + CW, y], s });
+      y -= rowH;
+    }
+    cell(M, cols[0], "Total", true);
+    cell(M + cols[0], cols[1], String(totalItems), true, null, true);
+    cell(M + cols[0] + cols[1], cols[2], String(cfg.sample ? totalItems : totalFiles), true, null, true);
+  }
+
+  /** Abertura da seção (página da lista) nos temas sem a faixa em degradê. Devolve o y inicial. */
+  function drawSectionOpener(p, s, num, countSummary) {
+    const [W, H] = A4;
+    const label = T.num(num);
+    if (T.section === "rule") {
+      tracked(p, `SEÇÃO ${label}`, M, H - 74, { font: F.semi, size: 7.5, color: s.color }, 2.2);
+      text(p, label, M - 2, H - 140, { font: F.light, size: 58, color: s.color });
+      const nx = M + width(label, F.light, 58) + 20;
+      const lines = wrap(s.name, F.semi, 22, W - nx - M).slice(0, 2);
+      let ty = lines.length > 1 ? H - 106 : H - 118;
+      for (const l of lines) {
+        text(p, l, nx, ty, { font: F.semi, size: 22, color: C.ink });
+        ty -= 26;
+      }
+      text(p, countSummary, nx, ty + 4, { size: 9.5, color: C.muted });
+      hline(p, M, W - M, H - 162, 0.6);
+      p.drawRectangle({ x: M, y: H - 163.2, width: 44, height: 2.4, color: hex(s.color) });
+      return H - 196;
+    }
+    if (T.section === "academico") {
+      centeredTracked(p, `SEÇÃO ${label}`, H - 86, { font: F.semi, size: 9.5, color: s.color }, 2.4);
+      let ty = H - 120;
+      for (const l of wrap(s.name, F.bold, 24, W - 2 * M - 40).slice(0, 2)) {
+        centered(p, l, ty, { font: F.bold, size: 24, color: C.ink });
+        ty -= 29;
+      }
+      doubleRule(p, W / 2 - 90, W / 2 + 90, ty + 10);
+      centered(p, countSummary, ty - 12, { font: F.italic, size: 10.5, color: C.muted });
+      return ty - 50;
+    }
+    if (T.section === "sidebar") {
+      const navy = C.navy || C.ink, gold = C.gold || C.indigo;
+      p.drawRectangle({ x: 0, y: H - 138, width: W, height: 138, color: hex(navy) });
+      p.drawRectangle({ x: 0, y: H - 138, width: 10, height: 138, color: hex(s.color) });
+      p.drawRectangle({ x: M - 18, y: H - 112, width: 3.5, height: 62, color: hex(gold) });
+      text(p, label, M, H - 98, { font: F.display, size: 46, color: gold });
+      const nx = M + width(label, F.display, 46) + 22;
+      tracked(p, `SEÇÃO ${label}`, nx, H - 62, { font: F.semi, size: 7.5, color: gold }, 2);
+      text(p, ellipsize(s.name, F.bold, 22, W - nx - M), nx, H - 88, { font: F.bold, size: 22, color: C.white });
+      text(p, countSummary, nx, H - 106, { size: 9.5, color: C.white, opacity: 0.7 });
+      return H - 172;
+    }
+    if (T.section === "editorial") {
+      text(p, label, M - 4, H - 158, { font: F.display, size: 118, color: s.color });
+      const nx = M + width(label, F.display, 118) + 16;
+      const lines = wrap(s.name.toUpperCase(), F.display, 24, W - nx - M).slice(0, 3);
+      let ty = H - 158 + (lines.length - 1) * 26 + 46;
+      for (const l of lines) {
+        text(p, l, nx, ty, { font: F.display, size: 24, color: C.ink });
+        ty -= 26;
+      }
+      text(p, countSummary, nx, H - 158, { font: F.italic, size: 12, color: C.muted });
+      hline(p, M, W - M, H - 178, 3, C.ink);
+      return H - 210;
+    }
+    // "box" (Ofício)
+    const top = H - 52, h = 50, cw = 84;
+    p.drawRectangle({ x: M, y: top - h, width: W - 2 * M, height: h, borderColor: hex(C.ink), borderWidth: 0.9 });
+    p.drawRectangle({ x: M, y: top - h, width: cw, height: h, color: hex(C.soft), borderColor: hex(C.ink), borderWidth: 0.9 });
+    tracked(p, "SEÇÃO", M + cw / 2 - trackedW("SEÇÃO", F.bold, 7, 1.4) / 2, top - 16, { font: F.bold, size: 7, color: C.muted }, 1.4);
+    text(p, label, M + cw / 2 - width(label, F.bold, 20) / 2, top - 40, { font: F.bold, size: 20, color: C.ink });
+    text(p, ellipsize(s.name.toUpperCase(), F.bold, 14, W - 2 * M - cw - 24), M + cw + 14, top - 22, { font: F.bold, size: 14, color: C.ink });
+    text(p, countSummary, M + cw + 14, top - 38, { size: 9, color: C.muted });
+    return top - h - 36;
+  }
+
+  /** Cabeçalho das páginas de Resumo, Sumário, Pontuação e QR codes nos temas. Devolve o y inicial. */
+  function themedHeader(p, title, sub) {
+    const [W, H] = A4;
+    if (T.header === "clean") {
+      text(p, title, M, H - 82, { font: F.light, size: 28, color: C.ink });
+      if (sub) text(p, ellipsize(sub, F.reg, 9.5, W - 2 * M), M, H - 100, { size: 9.5, color: C.muted });
+      p.drawRectangle({ x: M, y: H - 116, width: 30, height: 2.2, color: hex(C.indigo) });
+      return H - 142;
+    }
+    if (T.header === "academico") {
+      centered(p, title, H - 80, { font: F.bold, size: 21, color: C.ink });
+      if (sub) centered(p, ellipsize(sub, F.italic, 10, W - 2 * M), H - 98, { font: F.italic, size: 10, color: C.muted });
+      doubleRule(p, W / 2 - 80, W / 2 + 80, H - 110);
+      return H - 142;
+    }
+    if (T.header === "executivo") {
+      p.drawRectangle({ x: M - 16, y: H - 100, width: 4, height: 38, color: hex(C.gold || C.indigo) });
+      text(p, title, M, H - 80, { font: F.display, size: 22, color: C.ink });
+      if (sub) text(p, ellipsize(sub, F.reg, 9.5, W - 2 * M), M, H - 97, { size: 9.5, color: C.muted });
+      return H - 130;
+    }
+    if (T.header === "editorial") {
+      p.drawRectangle({ x: M, y: H - 66, width: 44, height: 7, color: hex(C.coral || C.indigo) });
+      text(p, title.toUpperCase(), M, H - 100, { font: F.display, size: 30, color: C.ink });
+      if (sub) text(p, ellipsize(sub, F.italic, 11, W - 2 * M), M, H - 118, { font: F.italic, size: 11, color: C.muted });
+      hline(p, M, W - M, H - 128, 1.6, C.ink);
+      return H - 154;
+    }
+    // "oficio"
+    text(p, title.toUpperCase(), M, H - 74, { font: F.bold, size: 14, color: C.ink });
+    if (sub) text(p, ellipsize(sub, F.reg, 8.5, W - 2 * M), M, H - 89, { size: 8.5, color: C.muted });
+    hline(p, M, W - M, H - 97, 1.2, C.ink);
+    return H - 124;
+  }
+
+  /** Número de seção no sumário sem o "chip" colorido (temas sóbrios). */
+  function tocMark(pg, yy, label, color) {
+    text(pg, label, M + 27 - width(label, F.bold, 11), yy, { font: F.bold, size: 11, color });
   }
 
   // =====================================================================
@@ -1142,11 +1676,12 @@ export async function buildReport(cfg) {
       if (u.length > 1) pageLabel = `p. ${u.join(", ")}`;
     }
     let label, fg, bg;
-    if (!it.path) { label = "sem comprovante"; fg = C.warn; bg = C.warnBg; }
+    if (cfg.sample) { label = `p. ${it.samplePage || 5}`; fg = C.indigo; bg = tint(C.indigo, 0.88); }
+    else if (!it.path) { label = "sem comprovante"; fg = C.warn; bg = C.warnBg; }
     else if (it.absent) { label = "arquivo ausente"; fg = "#b91c1c"; bg = "#fee2e2"; }
     else if (it.missing) { label = `falhou · ${pageLabel}`; fg = C.warn; bg = C.warnBg; }
-    else if (it.sharedWith) { label = `mesmo doc · ${pageLabel}`; fg = C.indigo; bg = "#eef2ff"; }
-    else { label = pageLabel; fg = C.indigo; bg = "#eef2ff"; }
+    else if (it.sharedWith) { label = `mesmo doc · ${pageLabel}`; fg = C.indigo; bg = tint(C.indigo, 0.88); }
+    else { label = pageLabel; fg = C.indigo; bg = tint(C.indigo, 0.88); }
     const w = width(label, F.semi, 7.5) + 12;
     rrect(r.page, r.x - w, r.y + 11.5, w, 15, 7.5, { color: hex(bg) });
     text(r.page, label, r.x - w + 6, r.y + 0.5, { font: F.semi, size: 7.5, color: fg });
@@ -1166,9 +1701,9 @@ export async function buildReport(cfg) {
     let ti = 0;
     let p = tocPages[0];
     const totalWithoutFile = totalItems - totalFiles;
-    const tocSub = totalWithoutFile > 0
-      ? `${sections.length} seções · ${plural(totalItems, "documento", "documentos")} · ${totalWithoutFile} sem comprovante · clique para navegar`
-      : `${sections.length} seções · ${plural(totalItems, "documento", "documentos")} · clique para navegar`;
+    const tocSub = totalWithoutFile > 0 && !cfg.sample
+      ? `${plural(sections.length, "seção", "seções")} · ${plural(totalItems, "documento", "documentos")} · ${totalWithoutFile} sem comprovante · clique para navegar`
+      : `${plural(sections.length, "seção", "seções")} · ${plural(totalItems, "documento", "documentos")} · clique para navegar`;
     let y = pageHeader(p, "Sumário", tocSub);
     const [W] = A4;
     const line = (fn) => {
@@ -1177,9 +1712,11 @@ export async function buildReport(cfg) {
     };
     const tocScore = () => {
       line((pg, yy) => {
-        rrect(pg, M, yy + 13, 26, 18, 6, { color: hex(C.indigo) });
         const sig = F.standard ? "Pt" : "Σ"; // Helvetica (reserva) não tem Σ
-        text(pg, sig, M + 13 - width(sig, F.bold, 10) / 2, yy - 0.5, { font: F.bold, size: 10, color: C.white });
+        if (T.toc === "chip") {
+          rrect(pg, M, yy + 13, 26, 18, 6, { color: hex(C.indigo) });
+          text(pg, sig, M + 13 - width(sig, F.bold, 10) / 2, yy - 0.5, { font: F.bold, size: 10, color: C.white });
+        } else tocMark(pg, yy, sig, C.indigo);
         text(pg, "Quadro de pontuação", M + 38, yy, { font: F.bold, size: 12, color: C.ink });
         const right = `${fmtPts(score.totalCapped)} pts    p. ${scoreStart}`;
         const rw = width(right, F.semi, 10);
@@ -1205,8 +1742,11 @@ export async function buildReport(cfg) {
       const secEmoji = getCategoryEmoji(s.key || s.name);
       const tocEmImg = await embedEmoji(secEmoji, 64);
       line((pg, yy) => {
-        rrect(pg, M, yy + 13, 26, 18, 6, { color: hex(s.color) });
-        text(pg, pad2(si + 1), M + 13 - width(pad2(si + 1), F.bold, 9) / 2, yy - 0.5, { font: F.bold, size: 9, color: C.white });
+        const nlab = T.num(si + 1);
+        if (T.toc === "chip") {
+          rrect(pg, M, yy + 13, 26, 18, 6, { color: hex(s.color) });
+          text(pg, nlab, M + 13 - width(nlab, F.bold, 9) / 2, yy - 0.5, { font: F.bold, size: 9, color: C.white });
+        } else tocMark(pg, yy, nlab, s.color);
         let titleOffset = M + 38;
         if (tocEmImg) {
           pg.drawImage(tocEmImg, { x: M + 36, y: yy - 3, width: 14, height: 14 });
@@ -1236,8 +1776,10 @@ export async function buildReport(cfg) {
     if (scoreStart && scoreAt >= sections.length) tocScore();
     if (qrStart) {
       line((pg, yy) => {
-        rrect(pg, M, yy + 13, 26, 18, 6, { color: hex(C.ink) });
-        text(pg, "QR", M + 13 - width("QR", F.bold, 9) / 2, yy - 0.5, { font: F.bold, size: 9, color: C.white });
+        if (T.toc === "chip") {
+          rrect(pg, M, yy + 13, 26, 18, 6, { color: hex(C.ink) });
+          text(pg, "QR", M + 13 - width("QR", F.bold, 9) / 2, yy - 0.5, { font: F.bold, size: 9, color: C.white });
+        } else tocMark(pg, yy, "QR", C.ink);
         text(pg, "QR codes dos links", M + 38, yy, { font: F.bold, size: 12, color: C.ink });
         const right = `${plural(qrSections.reduce((a, s) => a + s.links.length, 0), "link", "links")}    p. ${qrStart}`;
         const rw = width(right, F.semi, 10);
@@ -1266,21 +1808,33 @@ export async function buildReport(cfg) {
   const sign = `Gerado com Lattes Manager v${cfg.version} · ${today}`;
   pages.forEach((p, i) => {
     const { width: W } = p.getSize();
-    p.drawLine({ start: { x: 16, y: FOOT_H - 8 }, end: { x: W - 16, y: FOOT_H - 8 }, thickness: 0.5, color: hex(C.line) });
-    if (logo) {
+    // capa escura (Executivo): rodapé em tons claros
+    const dark = i === 0 && T.coverDark;
+    const fc = dark
+      ? { line: "#334155", muted: "#94a3b8", faint: "#64748b", text: "#e2e8f0", link: C.gold || "#e2e8f0" }
+      : { line: C.line, muted: C.muted, faint: C.faint, text: C.text, link: C.indigo };
+    if (T.footer !== "minimal") p.drawLine({ start: { x: 16, y: FOOT_H - 8 }, end: { x: W - 16, y: FOOT_H - 8 }, thickness: 0.5, color: hex(fc.line) });
+    let sx0 = 16;
+    if (logo && T.footer === "default") {
       const d = logo.scaleToFit(10, 10);
       p.drawImage(logo, { x: 16, y: 13, width: d.width, height: d.height });
+      sx0 = 30;
     }
-    text(p, sign, 30, 15, { size: 7.5, color: C.muted });
-    const nm = ellipsize(cfg.profile.nome || "", F.reg, 7.5, 200);
-    text(p, nm, W / 2 - width(nm, F.reg, 7.5) / 2, 15, { size: 7.5, color: C.faint });
-    const pg = `Página ${i + 1} de ${pages.length}`;
+    text(p, sign, sx0, 15, { size: 7.5, color: fc.muted });
+    const pg = T.footer === "centered" ? `— ${i + 1} —` : `Página ${i + 1} de ${pages.length}`;
     const pw = width(pg, F.semi, 7.5);
-    text(p, pg, W - 16 - pw, 15, { font: F.semi, size: 7.5, color: C.text });
+    if (T.footer === "centered") {
+      text(p, pg, W / 2 - width(pg, F.semi, 8) / 2, 15, { font: F.semi, size: 8, color: fc.text });
+    } else {
+      const nm = ellipsize(cfg.profile.nome || "", F.reg, 7.5, 200);
+      text(p, nm, W / 2 - width(nm, F.reg, 7.5) / 2, 15, { size: 7.5, color: fc.faint });
+      text(p, pg, W - 16 - pw, 15, { font: F.semi, size: 7.5, color: fc.text });
+    }
     if (i + 1 !== tocStart) {
-      const sx = W - 16 - pw - 14 - width("Sumário", F.semi, 7.5);
-      text(p, "Sumário", sx, 15, { font: F.semi, size: 7.5, color: C.indigo });
-      text(p, "|", W - 16 - pw - 8, 15, { size: 7.5, color: C.faint });
+      const right = T.footer === "centered" ? W - 16 : W - 16 - pw - 14;
+      const sx = right - width("Sumário", F.semi, 7.5);
+      text(p, "Sumário", sx, 15, { font: F.semi, size: 7.5, color: fc.link });
+      if (T.footer !== "centered") text(p, "|", W - 16 - pw - 8, 15, { size: 7.5, color: fc.faint });
       addLink(p, [sx - 2, 10, sx + width("Sumário", F.semi, 7.5) + 2, 25], tocStart);
     }
   });
@@ -1363,7 +1917,7 @@ export async function buildReport(cfg) {
       console.warn("Compressão de PDF no backend falhou, mantendo original:", e);
     }
   }
-  return { bytes, pages: pages.length, attached: totalFiles - failed.length, failed };
+  return { bytes, pages: pages.length, attached: totalFiles - failed.length, failed, firstSectionPage: sections[0]?.startPage || 1, tocPage: tocStart };
 }
 
 /** Endereço curto para o rodapé do cartão: sem protocolo; DOIs como "doi:10.…". */
@@ -1391,7 +1945,7 @@ async function compressImageBytes(bytes, maxDim = 1100, quality = 0.58) {
 }
 
 /** Foto recortada em 3×4 (mesmo enquadramento da prévia) e reduzida a 720×960 px, em JPEG. */
-async function preparePhoto(bytes) {
+async function preparePhoto(bytes, gray = false) {
   const bmp = await createImageBitmap(new Blob([bytes]));
   const outW = 720, outH = Math.round(outW / PHOTO_ASPECT);
   let sw = bmp.width, sh = bmp.height;
@@ -1408,28 +1962,42 @@ async function preparePhoto(bytes) {
   g.imageSmoothingQuality = "high";
   g.drawImage(bmp, sx, sy, sw, sh, 0, 0, outW, outH);
   bmp.close();
+  if (gray) {
+    // preto e branco com um pouco mais de contraste (temas Editorial e Ofício)
+    const img = g.getImageData(0, 0, outW, outH);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+      const v = Math.max(0, Math.min(255, (l - 128) * 1.12 + 128));
+      d[i] = d[i + 1] = d[i + 2] = v;
+    }
+    g.putImageData(img, 0, 0);
+  }
   const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.92));
   return new Uint8Array(await blob.arrayBuffer());
 }
 
-export async function loadFonts(doc, StandardFonts) {
+/**
+ * Fontes do relatório. `spec` = { reg, semi, bold, light?, display?, italic?, std } com nomes
+ * lógicos do backend (read_system_font); sem elas, usa a fonte padrão do PDF de `std`
+ * (Helvetica ou Times). Devolve { reg, semi, bold, light, display, italic, standard }.
+ */
+export async function loadFonts(doc, StandardFonts, spec = { reg: "segoeui.ttf", semi: "seguisb.ttf", bold: "segoeuib.ttf", std: "Helvetica" }) {
   try {
     doc.registerFontkit(window.fontkit);
-    const [r, s, b] = await Promise.all(["segoeui.ttf", "seguisb.ttf", "segoeuib.ttf"].map((n) => api.readSystemFont(n)));
-    return {
-      reg: await doc.embedFont(r, { subset: true }),
-      semi: await doc.embedFont(s, { subset: true }),
-      bold: await doc.embedFont(b, { subset: true }),
-      standard: false,
-    };
+    const embed = async (name) => doc.embedFont(await api.readSystemFont(name), { subset: true });
+    const [reg, semi, bold] = await Promise.all([embed(spec.reg), embed(spec.semi), embed(spec.bold)]);
+    // pesos extras: se faltarem neste sistema, usa os principais
+    const opt = async (name, fb) => (name ? embed(name).catch(() => fb) : fb);
+    const [light, display, italic] = await Promise.all([opt(spec.light, reg), opt(spec.display, bold), opt(spec.italic, reg)]);
+    return { reg, semi, bold, light, display, italic, standard: false };
   } catch (e) {
-    console.warn("Segoe UI indisponível, usando Helvetica:", e);
-    return {
-      reg: await doc.embedFont(StandardFonts.Helvetica),
-      semi: await doc.embedFont(StandardFonts.HelveticaBold),
-      bold: await doc.embedFont(StandardFonts.HelveticaBold),
-      standard: true,
-    };
+    console.warn("Fontes do sistema indisponíveis, usando as fontes padrão do PDF:", e);
+    const times = spec.std === "Times";
+    const reg = await doc.embedFont(times ? StandardFonts.TimesRoman : StandardFonts.Helvetica);
+    const bold = await doc.embedFont(times ? StandardFonts.TimesRomanBold : StandardFonts.HelveticaBold);
+    const italic = await doc.embedFont(times ? StandardFonts.TimesRomanItalic : StandardFonts.HelveticaOblique);
+    return { reg, semi: bold, bold, light: reg, display: bold, italic, standard: true };
   }
 }
 
