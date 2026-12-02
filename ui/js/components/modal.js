@@ -881,18 +881,29 @@ export class RecordModal {
       filled.push(label);
     };
     put("field-titulo", md.titulo, "título");
-    put("field-journal", md.journal, "revista");
+    put("field-journal", md.journal, md.certificado ? "evento" : "revista");
     put("field-ano", md.ano, "ano");
     put("field-identifier", md.doi, "DOI");
-    put("field-tipo", md.tipo_sugerido, "tipo");
+    // o select do tipo nunca fica vazio: num certificado o tipo lido (apresentação de trabalho) vale
+    if (md.certificado && onlyEmpty && md.tipo_sugerido) {
+      const el = document.getElementById("field-tipo");
+      const opt = el && [...el.options].find((o) => o.value.toLowerCase() === md.tipo_sugerido.toLowerCase());
+      if (opt && el.value !== opt.value) {
+        el.value = opt.value;
+        el.dispatchEvent(new Event("change"));
+        el.classList.add("autofill");
+        filled.push("tipo");
+      }
+    } else put("field-tipo", md.tipo_sugerido, "tipo");
     put("field-qualis", md.qualis_sugerido, "Qualis");
     return filled;
   }
 
   renderMeta(filled) {
     const md = this.meta;
-    const src =
-      md.fonte === "crossref"
+    const src = md.certificado
+      ? '<span class="meta-src" title="Dados lidos do texto do certificado">📜 Certificado</span>'
+      : md.fonte === "crossref"
         ? '<span class="meta-src ok" title="Dados confirmados na base Crossref pelo DOI">✓ Crossref</span>'
         : md.fonte === "openalex"
           ? '<span class="meta-src ok" title="Dados obtidos no OpenAlex pelo DOI">✓ OpenAlex</span>'
@@ -918,7 +929,8 @@ export class RecordModal {
         <div class="meta-grid">
           ${row("DOI", md.doi)}
           ${row("Ano", md.ano)}
-          ${row("Revista", md.journal)}
+          ${row(md.certificado ? "Evento" : "Revista", md.journal)}
+          ${row("Modalidade", md.modalidade)}
           ${row("Tipo sugerido", md.tipo_sugerido)}
           ${row("Qualis sugerido", md.qualis_sugerido ? `${md.qualis_sugerido} (da mesma revista no seu cadastro)` : "")}
           ${row("Publicação", extras)}

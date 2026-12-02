@@ -45,6 +45,10 @@ pub struct PdfMetadata {
     pub duplicata: Option<Duplicate>,
     pub avisos: Vec<String>,
     pub paginas_pdf: usize,
+    /// O PDF é um certificado/declaração (não um artigo): os dados vêm do texto do certificado.
+    pub certificado: bool,
+    /// Modalidade da apresentação no certificado ("pôster", "oral"...).
+    pub modalidade: Option<String>,
 }
 
 fn doi_re() -> &'static Regex {
@@ -244,9 +248,135 @@ pub fn extract_local_with_text(bytes: &[u8]) -> Result<(PdfMetadata, String), St
     Ok((md, p1))
 }
 
+/// Texto numa linha só: junta as quebras de linha (e as hifenizações) do texto extraído.
+fn uma_linha(t: &str) -> String {
+    t.replace("-\n", "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// O documento é um certificado/declaração (de apresentação, participação...)?
+pub fn eh_certificado(page1: &str) -> bool {
+    let f = crate::db::fold(&page1.chars().take(3000).collect::<String>());
+    [
+        "certificamos",
+        "certifico",
+        "certificado de",
+        "declaramos",
+        "declaro que",
+        "atestamos",
+        "certificate of",
+        "this is to certify",
+        "we certify",
+    ]
+    .iter()
+    .any(|k| f.contains(k))
+}
+
+/// Dados de um certificado de apresentação de trabalho: título, autores, evento, modalidade.
+#[derive(Debug, Default, PartialEq)]
+pub struct Certificado {
+    pub titulo: Option<String>,
+    pub autores: Vec<String>,
+    pub evento: Option<String>,
+    pub modalidade: Option<String>,
+    pub ano: Option<i64>,
+}
+
+fn limpa_frase(s: &str) -> String {
+    s.trim()
+        .trim_matches(|c: char| c == ',' || c == ';' || c == ':' || c.is_whitespace())
+        .trim_matches(|c| matches!(c, '“' | '”' | '"' | '«' | '»' | '\''))
+        .trim()
+        .to_string()
+}
+
+pub fn ler_certificado(texto: &str) -> Certificado {
+    static R: OnceLock<[Regex; 5]> = OnceLock::new();
+    let r = R.get_or_init(|| {
+        [
+            // título: "o trabalho [intitulado] X, de autoria de..." / "...X, foi apresentado"
+            Regex::new(r#"(?i)\b(?:trabalho|p[ôo]ster|resumo|artigo|palestra|comunica[çc][ãa]o)\s+(?:intitulad[oa]\s+|denominad[oa]\s+|com\s+o\s+t[íi]tulo\s+|sob\s+o\s+t[íi]tulo\s+|entitled\s+|titled\s+)?:?\s*[“"«]?\s*(.{12,400}?)\s*[”"»]?\s*,?\s+(?:de\s+autoria|dos\s+autores|das\s+autoras|cujos?\s+autor|tendo\s+como\s+autor|by\s+|authored|foi\s+apresentad|was\s+presented|apresentad[oa]\s)"#).unwrap(),
+            // autores
+            Regex::new(r"(?i)(?:de\s+autoria\s+de|de\s+autoria\s+d[oa]s?|dos\s+autores|das\s+autoras|autores\s*:|autoria\s*:|authored\s+by|\bby)\s*(.{3,700}?)\s*,?\s+(?:foi|was|e\s+apresentad|apresentad)").unwrap(),
+            // evento (com a modalidade opcional antes: "na categoria pôster na 69ª Reunião...")
+            Regex::new(r"(?i)(?:apresentad[oa]s?|presented)\s+(?:(?:na|em|in\s+the)\s+(?:categoria|modalidade|forma|category|format)\s+(?:de\s+)?([\wÀ-ÿ]+(?:\s+oral)?)\s+)?(?:na|no|nas|nos|durante\s+(?:a|o)|at\s+the|in\s+the)\s+(.{8,400}?)(?:,\s*|\s+)(?:realizad|ocorrid|held|que\s+ocorreu|no\s+per[íi]odo|nos\s+dias|de\s+\d{1,2}\s+a\s+\d|em\s+\d{1,2}\s+de\s|em\s+\p{Lu}[\wÀ-ÿ]+\s*[/-]\s*\p{Lu}{2}\b)").unwrap(),
+            // modalidade em qualquer lugar
+            Regex::new(r"(?i)\b(p[ôo]ster|painel|banner|apresenta[çc][ãa]o\s+oral|comunica[çc][ãa]o\s+oral|oral\s+presentation|forma\s+oral|modalidade\s+oral)\b").unwrap(),
+            // título entre aspas (alternativa)
+            Regex::new(r#"[“"«]([^”"»]{12,300})[”"»]"#).unwrap(),
+        ]
+    });
+    let t = uma_linha(texto);
+    let mut c = Certificado {
+        titulo: r[0]
+            .captures(&t)
+            .map(|m| limpa_frase(&m[1]))
+            .or_else(|| r[4].captures(&t).map(|m| limpa_frase(&m[1])))
+            .filter(|x| x.split_whitespace().count() >= 3),
+        ..Default::default()
+    };
+    if let Some(m) = r[1].captures(&t) {
+        c.autores = m[1]
+            .split([',', ';'])
+            .flat_map(|p| p.split(" e ").map(str::to_string).collect::<Vec<_>>())
+            .flat_map(|p| p.split(" and ").map(str::to_string).collect::<Vec<_>>())
+            .map(|n| limpa_frase(&n))
+            .filter(|n| {
+                let w = n.split_whitespace().count();
+                (2..=8).contains(&w) && n.chars().next().is_some_and(char::is_uppercase)
+            })
+            .collect();
+    }
+    if let Some(m) = r[2].captures(&t) {
+        c.evento = Some(limpa_frase(&m[2]))
+            .filter(|e| e.chars().filter(|x| x.is_alphabetic()).count() >= 6);
+        c.modalidade = m.get(1).map(|x| x.as_str().to_lowercase());
+    }
+    if c.modalidade.is_none() {
+        c.modalidade = r[3].captures(&t).map(|m| {
+            let x = crate::db::fold(&m[1]);
+            if x.contains("oral") {
+                "oral".to_string()
+            } else {
+                "pôster".to_string()
+            }
+        });
+    } else if let Some(mo) = &c.modalidade {
+        if crate::db::fold(mo).starts_with("poster") || mo == "banner" || mo == "painel" {
+            c.modalidade = Some("pôster".into());
+        }
+    }
+    // ano da atividade ("no período de 4 a 8 de agosto de 2025"), não o da emissão
+    c.ano = crate::classify::extract_fields(&t).ano;
+    c
+}
+
+/// Tipo do app para um certificado: apresentação de trabalho (ou curso ministrado).
+fn tipo_certificado(texto: &str, options: &[String]) -> Option<String> {
+    let f = crate::db::fold(texto);
+    let pats: &[&str] = if f.contains("ministr") && (f.contains("curso") || f.contains("minicurso"))
+    {
+        &["curso"]
+    } else {
+        &["trabalho", "palestra", "apresenta"]
+    };
+    pats.iter().find_map(|p| {
+        options
+            .iter()
+            .find(|o| crate::db::fold(o).contains(p))
+            .cloned()
+    })
+}
+
 /// Sem DOI: busca bibliográfica na Crossref com o título (ou o começo da 1ª página).
 /// Só aceita um resultado cujo título esteja de fato no PDF — evita casar com o artigo errado.
-pub fn crossref_search(titulo: Option<&str>, page1: &str) -> Result<Option<Value>, String> {
+pub fn crossref_search(
+    titulo: Option<&str>,
+    page1: &str,
+    ano: Option<i64>,
+) -> Result<Option<Value>, String> {
     let head: String = page1
         .split_whitespace()
         .take(60)
@@ -267,6 +397,7 @@ pub fn crossref_search(titulo: Option<&str>, page1: &str) -> Result<Option<Value
         .set("User-Agent", concat!("LattesManager/", env!("CARGO_PKG_VERSION")));
     let v = call_json(v)?;
     let p1n = normalize_title(page1);
+    let p1f = crate::db::fold(page1);
     let tt = titulo.map(trigrams);
     let hits: Vec<&Value> = v["message"]["items"]
         .as_array()
@@ -277,12 +408,13 @@ pub fn crossref_search(titulo: Option<&str>, page1: &str) -> Result<Option<Value
                 return false;
             };
             let tn = normalize_title(&t);
-            tn.len() >= 20
+            let titulo_ok = tn.len() >= 20
                 && (p1n.contains(&tn)
                     || tt
                         .as_ref()
                         .map(|x| dice(x, &trigrams(&t)) >= 0.85)
-                        .unwrap_or(false))
+                        .unwrap_or(false));
+            titulo_ok && autores_no_pdf(it, &p1f) && ano_compativel(it, ano)
         })
         .collect();
     // mesmo título como preprint e como artigo: fica com a versão publicada
@@ -291,6 +423,32 @@ pub fn crossref_search(titulo: Option<&str>, page1: &str) -> Result<Option<Value
         .find(|it| it["type"].as_str() != Some("posted-content"))
         .or(hits.first());
     Ok(hit.map(|v| (*v).clone()))
+}
+
+/// Com o texto do PDF, pelo menos um sobrenome dos autores do resultado precisa aparecer nele
+/// (um título genérico, como o nome de um evento, casa com registros de outra coisa).
+fn autores_no_pdf(it: &Value, p1f: &str) -> bool {
+    if p1f.trim().is_empty() {
+        return true;
+    }
+    let fams: Vec<String> = it["author"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| a["family"].as_str())
+        .map(crate::db::fold)
+        .filter(|f| f.chars().filter(|c| c.is_alphabetic()).count() >= 3)
+        .collect();
+    !fams.is_empty() && fams.iter().any(|f| p1f.contains(f.as_str()))
+}
+
+/// O ano do resultado não pode estar longe do ano lido no PDF.
+fn ano_compativel(it: &Value, ano: Option<i64>) -> bool {
+    let Some(a) = ano else { return true };
+    let y = ["published-print", "published-online", "issued"]
+        .iter()
+        .find_map(|k| it[*k]["date-parts"][0][0].as_i64());
+    y.is_none_or(|y| (y - a).abs() <= 2)
 }
 
 /// Consulta a Crossref para um DOI (timeout curto; sem dados pessoais na requisição).
@@ -509,10 +667,15 @@ pub fn extract(
 
 /// Sugestões que dependem do banco (Qualis da revista, duplicatas). Rápido; feito com o banco travado.
 pub fn enrich_from_db(conn: &Connection, md: &mut PdfMetadata) {
-    // Qualis oficial da CAPES (tabela importada) tem prioridade sobre o histórico do banco
-    md.qualis_sugerido = crate::qualis::lookup(conn, &md.issn, md.journal.as_deref())
-        .map(|e| e.estrato)
-        .or_else(|| md.journal.as_deref().and_then(|j| suggest_qualis(conn, j)));
+    // Qualis oficial da CAPES (tabela importada) tem prioridade sobre o histórico do banco;
+    // num certificado, o "periódico" é o nome do evento, que não tem Qualis
+    md.qualis_sugerido = if md.certificado {
+        None
+    } else {
+        crate::qualis::lookup(conn, &md.issn, md.journal.as_deref())
+            .map(|e| e.estrato)
+            .or_else(|| md.journal.as_deref().and_then(|j| suggest_qualis(conn, j)))
+    };
     md.duplicata = find_duplicate(conn, md.doi.as_deref(), md.titulo.as_deref());
 }
 
@@ -523,6 +686,27 @@ pub fn extract_remote(
     online: bool,
 ) -> Result<PdfMetadata, String> {
     let (mut md, p1) = extract_local_with_text(bytes)?;
+    // certificado (de apresentação de trabalho, participação...): não tem DOI e não está na
+    // Crossref; os dados vêm do texto do próprio certificado
+    if md.doi.is_none() && eh_certificado(&p1) {
+        let c = ler_certificado(&p1);
+        md.certificado = true;
+        if c.titulo.is_some() {
+            md.titulo = c.titulo;
+        }
+        if !c.autores.is_empty() {
+            md.autores = c.autores;
+        }
+        md.journal = c.evento.or(md.journal.take());
+        md.ano = c.ano.or(md.ano);
+        md.modalidade = c.modalidade;
+        md.tipo_sugerido = tipo_certificado(&p1, tipo_options);
+        md.avisos.push(
+            "O PDF é um certificado: título, autores, evento e ano foram lidos do texto dele (sem consultar a Crossref) — confira."
+                .into(),
+        );
+        return Ok(md);
+    }
     match (md.doi.clone(), online) {
         (Some(doi), true) => match crossref(&doi) {
             Ok(m) => merge_crossref(&mut md, &m),
@@ -531,7 +715,7 @@ pub fn extract_remote(
                 .push(format!("{} — usando apenas os dados do PDF.", e)),
         },
         (None, true) => {
-            match crossref_search(md.titulo.as_deref(), &p1) {
+            match crossref_search(md.titulo.as_deref(), &p1, md.ano) {
                 Ok(Some(m)) => {
                     md.doi = m["DOI"].as_str().map(|d| d.to_lowercase());
                     merge_crossref(&mut md, &m);
@@ -576,6 +760,62 @@ mod tests {
             Some("10.1590/0103-8478cr20190123".into())
         );
         assert_eq!(find_doi("sem doi aqui"), None);
+    }
+
+    #[test]
+    fn le_certificado_de_apresentacao() {
+        let t = "CERTIFICADO DE APRESENTAÇÃO\nCertificamos que o trabalho Protocolo para contagem automatizada de cápsulas de linhaça utilizando o\npacote R pliman, de autoria de Lalesca Dadam Gomes, Carlos Eduardo Forcelini Assoni, Kenji da Cruz\nKonno, Luiz Paulo da Silva, Matheus Lopes Machado, Leonardo Talavera Campos, Tiago Olivoto, foi\napresentado na categoria pôster na 69ª Reunião Anual da Região Brasileira da Sociedade Internacional\nde Biometria (RBras) e no 21° Simpósio de Estatística Aplicada à Experimentação Agronômica\n(SEAGRO), realizados em Vitória/ES, no período de 4 a 8 de agosto de 2025.\nVitória/ES, 08 de agosto de 2025\nCódigo de autenticação:ICNSKWBuqwEQjS0KB3m4BdqEiQ5Xes";
+        assert!(eh_certificado(t));
+        let c = ler_certificado(t);
+        assert_eq!(
+            c.titulo.as_deref(),
+            Some("Protocolo para contagem automatizada de cápsulas de linhaça utilizando o pacote R pliman")
+        );
+        assert_eq!(c.autores.len(), 7, "{:?}", c.autores);
+        assert_eq!(c.autores[0], "Lalesca Dadam Gomes");
+        assert_eq!(c.autores[2], "Kenji da Cruz Konno");
+        assert_eq!(c.autores[6], "Tiago Olivoto");
+        assert_eq!(
+            c.evento.as_deref(),
+            Some("69ª Reunião Anual da Região Brasileira da Sociedade Internacional de Biometria (RBras) e no 21° Simpósio de Estatística Aplicada à Experimentação Agronômica (SEAGRO)")
+        );
+        assert_eq!(c.modalidade.as_deref(), Some("pôster"));
+        assert_eq!(c.ano, Some(2025));
+        let opts: Vec<String> = [
+            "Artigos completos",
+            "Resumos simples",
+            "Trabalhos/palestras",
+            "Cursos",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            tipo_certificado(t, &opts).as_deref(),
+            Some("Trabalhos/palestras")
+        );
+        assert!(!eh_certificado(
+            "Abstract. We propose a protocol for counting capsules"
+        ));
+    }
+
+    #[test]
+    fn crossref_rejeita_resultado_sem_autor_no_pdf_ou_de_outro_ano() {
+        let it = serde_json::json!({
+            "title": ["Reunião Anual da Região Brasileira da Sociedade Internacional de Biometria (RBras)"],
+            "author": [{ "family": "Agricultura", "given": "Revista De" }],
+            "issued": { "date-parts": [[2020]] }
+        });
+        let p1 = crate::db::fold("Certificamos que o trabalho X de Tiago Olivoto foi apresentado na Reunião Anual da Região Brasileira da Sociedade Internacional de Biometria (RBras) em 2025");
+        assert!(!autores_no_pdf(&it, &p1));
+        assert!(!ano_compativel(&it, Some(2025)));
+        assert!(ano_compativel(&it, Some(2021)));
+        let ok = serde_json::json!({ "author": [{ "family": "Olivoto" }] });
+        assert!(autores_no_pdf(&ok, &p1));
+        assert!(
+            autores_no_pdf(&ok, ""),
+            "sem texto do PDF (busca pelo título digitado), não filtra"
+        );
     }
 
     #[test]

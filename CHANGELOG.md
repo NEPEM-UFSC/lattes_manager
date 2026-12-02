@@ -5,6 +5,10 @@
 ### Ferramentas
 - Busca no topo da tela de Ferramentas: filtra por nome, descrição e seção enquanto você digita (sem diferenciar acentos, várias palavras), realça os termos encontrados e mostra quantas ferramentas correspondem; Enter abre a primeira e Esc limpa.
 
+### Leitura de PDFs no cadastro de produções
+- **Certificados** (de apresentação de trabalho, pôster, palestra…) são reconhecidos: o título do trabalho, os autores, o evento, a modalidade (pôster/oral) e o ano do evento são lidos do texto do certificado, o tipo sugerido passa a ser “Trabalhos/palestras” (ou “Cursos”, para curso ministrado) e a Crossref não é consultada. Antes, o nome do evento virava o título e a busca na Crossref trazia um artigo qualquer com esse título.
+- Busca do DOI pelo título na Crossref mais rigorosa: o resultado só é aceito se algum sobrenome dos autores aparece no PDF e se o ano não difere mais de 2 anos do lido no arquivo.
+
 ### Baremas
 - Novo modelo pronto: **PPGRGV/UFSC – Seleção de Mestrado (Curriculum vitae)**, com os 17 itens da tabela do programa (itens “(ano)” contam por ano de atividade; o item 17 vale no máximo 1 ponto).
 - **Nota final entre candidatos**, configurável no barema: escala proporcional em que a maior pontuação recebe a nota máxima e a menor, a mínima (no PPGRGV, 10 e 7). Aparece na classificação, na planilha e na ata da Banca avaliadora.

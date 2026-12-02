@@ -786,7 +786,7 @@ pub fn resolve(input: &str, tipo_options: &[String], download: bool) -> Result<D
 
 /// Sem DOI: procura pelo título na Crossref (aceita só título ≥85% igual).
 pub fn find_doi_by_title(titulo: &str) -> Result<Option<String>, String> {
-    let hit = metadata::crossref_search(Some(titulo), "")?;
+    let hit = metadata::crossref_search(Some(titulo), "", None)?;
     Ok(hit.and_then(|m| m["DOI"].as_str().map(|d| d.to_lowercase())))
 }
 
