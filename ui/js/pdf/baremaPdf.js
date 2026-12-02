@@ -2,7 +2,10 @@
 // Usa pdf-lib (global PDFLib) e as fontes do gerador de comprovantes.
 
 import { loadFonts, makeSanitizer, wrapText } from "./buildReport.js";
-import { BASE_LABEL, GROUP_COLORS, RN114_TABELA4, RN114_TABELAS } from "../scoring.js";
+import { BASE_LABEL, GROUP_COLORS, labelSemCodigo, RN114_TABELA4, RN114_TABELAS } from "../scoring.js";
+
+/** Categorias do currículo do item (a principal e as extras, ex.: Patentes + Inovação). */
+const categoriasDe = (r) => [...new Set([r?.category, ...(Array.isArray(r?.categories) ? r.categories : [])].filter(Boolean))];
 
 const PAGE_W = 595.28;
 const PAGE_H = 841.89;
@@ -70,6 +73,9 @@ function sectionsOf(b, catName) {
     });
     const resto = b.rules.filter((r) => !groups.some((g) => g.id === r.group));
     if (resto.length) out.push({ name: "Outros", color: "#64748b", notes: [], rules: resto });
+  } else if (b.rules.some((r) => String(r.item || "").trim())) {
+    // sem grupos, mas com códigos: uma tabela só, na ordem dos códigos (como no edital)
+    out.push({ name: "Itens", color: PALETTE[0], notes: [], rules: b.rules });
   } else {
     const cats = [...new Set(b.rules.map((r) => r.category))];
     cats.forEach((c, i) => out.push({ name: catName(c), color: PALETTE[i % PALETTE.length], notes: [], rules: b.rules.filter((r) => r.category === c) }));
@@ -79,10 +85,15 @@ function sectionsOf(b, catName) {
 
 /** Ordena por nº de item ("2.3.1" < "2.3.10"); critérios sem nº mantêm a ordem do barema. */
 function byItem(rules) {
-  const key = (s) => String(s || "").split(/[.\s]/).map((p) => (/^\d+$/.test(p) ? p.padStart(4, "0") : p)).join(".");
+  const cmp = (a, b) => String(a).localeCompare(String(b), "pt-BR", { numeric: true, sensitivity: "base" });
   return rules
     .map((r, i) => ({ r, i }))
-    .sort((a, b) => (a.r.item && b.r.item ? key(a.r.item).localeCompare(key(b.r.item)) || a.i - b.i : a.i - b.i))
+    .sort((a, b) => {
+      const ca = String(a.r.item || "").trim(), cb = String(b.r.item || "").trim();
+      if (ca && cb) return cmp(ca, cb) || a.i - b.i;
+      if (ca || cb) return ca ? -1 : 1;
+      return a.i - b.i;
+    })
     .map((x) => x.r);
 }
 
@@ -101,7 +112,7 @@ export async function buildBaremaPdf(barema, opts = {}) {
   const catName = opts.catName || ((c) => c);
   const describe = opts.describe || (() => "");
   const rn = barema.mode === "rn114";
-  const hasItem = barema.rules.some((r) => r.item);
+  const hasItem = true;
   const hasCap = !rn && barema.rules.some((r) => r.cap != null && r.cap !== "");
 
   let p;
@@ -201,7 +212,7 @@ export async function buildBaremaPdf(barema, opts = {}) {
   y -= 10;
 
   // ---------- seções ----------
-  for (const sec of sectionsOf(barema, catName)) {
+  for (const [si, sec] of sectionsOf(barema, catName).entries()) {
     if (!sec.rules.length) continue;
     ensure(70);
     p.drawRectangle({ x: M, y: y - 24, width: CW, height: 24, color: hex(sec.color), opacity: 0.12 });
@@ -211,8 +222,8 @@ export async function buildBaremaPdf(barema, opts = {}) {
     y -= 28;
     tableHead();
     byItem(sec.rules).forEach((r, ri) => {
-      const sel = [catName(r.category), describe(r)].filter(Boolean).join(" · ");
-      const crit = lines(r.label, F.semi, 8.8, col.crit.w - 10);
+      const sel = [categoriasDe(r).map((c) => catName(c)).join(" + "), describe(r)].filter(Boolean).join(" · ");
+      const crit = lines(labelSemCodigo(r.label, r.item), F.semi, 8.8, col.crit.w - 10);
       const sl = lines(sel, F.reg, 7.6, col.sel.w - 10);
       const base = r.base && r.base !== "item" ? (BASE_LABEL[r.base] || r.base).replace(/ \(.*\)/, "") : "por item";
       const bl = lines(base, F.reg, 7.6, col.base.w - 10);
@@ -220,7 +231,7 @@ export async function buildBaremaPdf(barema, opts = {}) {
       ensure(h, true);
       if (ri % 2) p.drawRectangle({ x: M, y: y - h, width: CW, height: h, color: hex(C.zebra) });
       const top = y - 12;
-      if (hasItem && r.item) text(r.item, col.item.x + 5, top, { font: F.bold, size: 8.5, color: sec.color });
+      if (hasItem) text(`${si + 1}.${ri + 1}`, col.item.x + 5, top, { font: F.bold, size: 8.5, color: sec.color });
       crit.forEach((l, i) => text(l, col.crit.x + 5, top - i * 11, { font: F.semi, size: 8.8, color: C.ink }));
       sl.forEach((l, i) => text(l, col.sel.x + 5, top - i * 9.5, { size: 7.6, color: C.muted }));
       right(fmt(r.weight), col.peso.x + col.peso.w - 5, top, { font: F.bold, size: 9, color: C.ink });

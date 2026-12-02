@@ -2,6 +2,44 @@
 
 ## Não publicado
 
+### Ferramentas
+- Busca no topo da tela de Ferramentas: filtra por nome, descrição e seção enquanto você digita (sem diferenciar acentos, várias palavras), realça os termos encontrados e mostra quantas ferramentas correspondem; Enter abre a primeira e Esc limpa.
+
+### Baremas
+- Novo modelo pronto: **PPGRGV/UFSC – Seleção de Mestrado (Curriculum vitae)**, com os 17 itens da tabela do programa (itens “(ano)” contam por ano de atividade; o item 17 vale no máximo 1 ponto).
+- **Nota final entre candidatos**, configurável no barema: escala proporcional em que a maior pontuação recebe a nota máxima e a menor, a mínima (no PPGRGV, 10 e 7). Aparece na classificação, na planilha e na ata da Banca avaliadora.
+- **Cadastro de baremas** (Ferramentas): ferramenta própria, separada do Simulador, para criar e editar tabelas de pontuação de qualquer tipo (progressão, PQ, concursos, seleções, editais):
+  - lista de modelos prontos e "Meus baremas", com novo, importar, duplicar, exportar JSON, PDF da tabela, excluir e restaurar o modelo original;
+  - regras gerais (meta, período padrão, só com comprovante), grupos opcionais com teto, "vale só o maior", "qualquer ano" e "anteriores ao período", e documentos anexados;
+  - os itens aparecem na ordem do código, como na tabela do edital (1, 2, 3… 10; 2.3.1 antes de 2.3.10), numa lista única quando o barema não tem grupos; o PDF da tabela segue a mesma ordem. Quando um registro atende a mais de um item da mesma categoria, vale a **prioridade**, agora um campo do item (“1º de 8”…), exibida na lista;
+  - o painel de edição do item abre sempre visível, mesmo com a lista rolada até o fim;
+  - no filtro por tipo, além de digitar, é possível clicar em várias subcategorias (as padrão e as do seu currículo, com a contagem de registros);
+  - um item pode buscar registros em **mais de uma categoria** do currículo (ex.: Patentes e Registros + Inovação), marcando as categorias com um clique; os filtros, as subcategorias clicáveis, a prévia e o teto valem para todas juntas, e a lista de itens e o PDF da tabela mostram as categorias do item (“Patentes e Registros + Inovação”);
+  - cada item é editado num painel guiado: identificação (código, descrição, grupo), quais registros contam (categoria; todos ou filtros por tipo, texto, Qualis, carga horária mínima e número de autores) e quanto vale (pontos por registro, ano, semestre, hora ou hora semanal; teto; máximo por obra);
+  - prévia ao vivo: quantos registros do seu currículo entrariam no item, com exemplos.
+  - filtros por **métricas da revista** nos itens de artigos, além do Qualis: fator de impacto (JCR), percentil e CiteScore (Scopus) e SJR, com mínimo (≥) e “abaixo de” (<) para montar faixas (ex.: FI de 1 a abaixo de 2). O item pode exigir o Qualis **e** as métricas, ou aceitar o Qualis **ou** as métricas (ex.: “F.I. > 2,0 ou Qualis A1”). Artigo sem o valor da métrica não entra no item. No Simulador e na prévia, valem as métricas já consultadas do seu currículo.
+- **Simulador de Pontuação** mais simples: escolhe o barema, o período e a meta e mostra o resultado; "📐 Editar este barema" abre o cadastro.
+
+### Concursos e bancas avaliadoras (Ferramentas)
+- **Exportar currículo para inscrição:** gera um pacote .zip com os registros e todos os comprovantes, com o nome do candidato, para enviar na inscrição de um concurso ou processo seletivo. Opcionalmente (ativado por padrão) inclui o **PDF do currículo com os comprovantes** (`curriculo.pdf`), no design escolhido por último em Gerar comprovantes; na Banca avaliadora, a aba Candidatos tem o botão **📄 Abrir** para ler esse PDF.
+- **Banca avaliadora de currículos:**
+  - cadastro da instituição (nome, sigla, unidade, departamento, cidade) e dos membros (nome, documento como SIAPE ou portaria, e função);
+  - processos (concurso, seleção, edital) com barema, período, opção de pontuar só itens com comprovante, data, hora e local da sessão, portaria de designação e os membros da banca;
+  - importação de um ou vários pacotes de uma vez; cada currículo é pontuado pelo barema escolhido (os mesmos do Simulador de Pontuação);
+  - organizada em abas na ordem do trabalho: Instituição e banca → Dados do processo → Candidatos (com área para arrastar e soltar os pacotes .zip) → Classificação → Documentação da banca (conferência do que falta, observações, prévia e gravação da ata e planilha);
+  - **Itens de nota** por processo (ex.: Histórico escolar 10%, Curriculum vitae 50%, Carta de intenções 30%, Cartas de referência 10%, com modelo pronto): o currículo entra com a nota do barema; nos demais itens, cada avaliador lança a sua nota (ou a banca lança uma nota única), com média simples entre avaliadores e nota final pela média ponderada dos pesos. A classificação mostra as notas e a classificação final e a pontuação do currículo; a ata traz os dois quadros e o anexo com as notas de cada avaliador; a planilha ganha as abas "Classificação final" e "Notas por avaliador";
+  - **revisão da nota de cada comprovante** pela banca (“✏️ editar nota”, com justificativa): o valor revisado substitui o do barema naquele item, antes dos tetos, e aparece na conferência (riscado o valor do barema), na lista de candidatos, na planilha (pontos do barema × revisão × justificativa) e na ata;
+  - na pontuação do currículo (tela, ata e planilha), as colunas por grupo só aparecem quando o barema é organizado em grupos; sem grupos, ficam a nota, o total e o ajuste;
+  - classificação automática (empates dividem a posição), ajuste de pontos pela banca com justificativa, candidato ausente ou desclassificado, e detalhes de cada candidato com os itens pontuados e o comprovante de cada um;
+  - **ata de avaliação em PDF**, com a data por extenso, a composição da banca, o quadro de pontuação e classificação, as observações, o encerramento, o local e a data e as assinaturas de cada membro, mais um anexo opcional com a pontuação detalhada de cada candidato;
+  - planilha do Excel com a classificação e todos os itens pontuados.
+  - **fluxo de avaliação reorganizado**: Instituição e banca → Processo → Candidatos → Itens de nota → **Detalhamento das notas** → Classificação → Documentação:
+    - **Candidatos** mostra só a lista (nome, registros, comprovantes, artigos, pontuação e situação) com **🔍 Detalhar currículo**, que abre uma janela com todos os registros do candidato separados pelos itens do barema (e os não pontuados, com o motivo: fora do período, sem comprovante, categoria fora do barema…), busca, filtros (pontuados, não pontuados, revisados, sem comprovante), comprovantes, revisão da nota de cada registro e os dados do candidato (ausente, nome, observação);
+    - nos **artigos**, a janela mostra as métricas da revista: Qualis (declarado pelo candidato, da tabela oficial da CAPES importada, ou definido pela banca), percentil e CiteScore (Scopus) e SJR, consultados com a chave da Elsevier pelo botão “Buscar CiteScore / percentil” (o resultado fica guardado e serve a todos os candidatos), e o **fator de impacto (JCR)**, digitado pela banca; o botão “FI de referência (OpenAlex)” traz a média de citações em 2 anos de cada revista (mesma conta do FI do JCR, sobre a base aberta da OpenAlex), que pode ser usada quando o FI não for informado. 🔎 em cada artigo busca a revista no JCR, no SCImago e no Sucupira. O Qualis e o FI definidos valem para a revista em todos os candidatos e processos;
+    - **Detalhamento das notas** (nova aba): uma linha por candidato e uma coluna por item do barema (ou por grupo), com subtotal, ajuste da banca, total e nota do CV; clicar no nome expande todos os registros que compõem a nota, clicar numa célula mostra só os daquele item, e cada registro pode ter a nota editada;
+    - **Classificação** passa a mostrar só a classificação final.
+  - no processo, escolha do Qualis usado nos artigos: o da tabela oficial da CAPES (padrão; sem ela, o declarado) ou o declarado pelo candidato.
+
 ### Gerar comprovantes em PDF
 - Seis designs para o PDF, com miniaturas reais (feitas com os seus dados) para escolher e prévia em tamanho grande de capa, sumário e abertura de seção:
   - **Moderno** (o de sempre): degradê, cartões arredondados e ícones;

@@ -296,6 +296,47 @@ function mockHandler(cmd, args = {}) {
     case "get_all_records":
       return JSON.parse(JSON.stringify(mockState.records));
 
+    case "export_inscricao":
+      return { path: args.path, bytes: 1048576, files: 12 };
+
+    case "pick_pacotes":
+      return ["C:/Inscricoes/ana_souza.zip", "C:/Inscricoes/bruno_lima.zip", "C:/Inscricoes/carla_mendes.zip"];
+
+    case "banca_importar": {
+      const stem = String(args.path).split(/[\\/]/).pop().replace(/\.zip$/i, "");
+      const nome = stem.split("_").map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
+      const id = Math.random().toString(36).slice(2, 12);
+      return { id, nome, arquivo: `${stem}.zip`, pasta: `avaliacoes\\${args.processo}\\${id}`, pdf: `avaliacoes\\${args.processo}\\${id}\\curriculo.pdf`, arquivos: 20 + Math.floor(Math.random() * 40), registros: 60 + Math.floor(Math.random() * 80), versao: "1.5.0", criado: "2026-12-01 10:00:00" };
+    }
+
+    case "banca_registros": {
+      // cada candidato com uma fração diferente do currículo de exemplo
+      const seed = [...String(args.candidato)].reduce((a, c) => a + c.charCodeAt(0), 0);
+      const out = {};
+      for (const [cat, recs] of Object.entries(mockState.records)) out[cat] = recs.filter((_, i) => (i * 7 + seed) % 10 < 4 + (seed % 5));
+      return JSON.parse(JSON.stringify(out));
+    }
+
+    case "banca_remover":
+      return null;
+
+    case "banca_metricas": {
+      // métricas fictícias para os artigos de exemplo
+      const arts = (mockState.records.producoes || []).filter((r) => /^artigo/i.test(r.tipo || ""));
+      const base = [
+        { qualis_capes: "A1", ano: 2025, citescore: 6.1, percentil: 91, area: "Agronomy and Crop Science", sjr: 1.1, snip: 1.4, url: "https://www.scopus.com/sourceid/15600", fora_scopus: false, issn: "0011-183X" },
+        { qualis_capes: "A3", ano: 2025, citescore: 2.4, percentil: 58, area: "Plant Science", sjr: 0.5, snip: 0.8, url: "https://www.scopus.com/sourceid/15601", fora_scopus: false, issn: "0014-2336" },
+        { qualis_capes: "B1", ano: null, citescore: null, percentil: null, area: null, sjr: null, snip: null, url: null, fora_scopus: true, issn: "0100-204X" },
+      ];
+      return Object.fromEntries(args.candidatos.map((c) => [c, Object.fromEntries(arts.map((r, i) => [r.id, base[i % base.length]]))]));
+    }
+
+    case "banca_citescore_fetch":
+      return { consultadas: 3, encontradas: 2, nao_encontradas: 1, sem_percentil: false, erro: null };
+
+    case "banca_openalex_revistas":
+      return args.issns.map((issn, i) => ({ issn, nome: null, fi2: [3.2, 1.4, 0.6][i % 3], h: 80, url: null, nao_encontrada: false }));
+
     case "get_app_version":
       return "1.0.0";
 
@@ -523,7 +564,7 @@ function mockHandler(cmd, args = {}) {
 }
 
 // Comandos que não alteram registros; qualquer outro invalida o cache de get_all_records.
-const KEEPS_RECORDS = /^(ping|scan_pendencias|qualis_preview|qualis_import|qualis_info|qualis_list|citescore_data|citescore_key_status|citescore_test_key|journal_metrics|biblio_data|discentes_report|classify_diagnostics|get_|read_|select_|pick_|open_|reveal_|list_|preview_|inspect_|resolve_|find_|suggest_|extract_|analyze_|pdf_|check_|compress_|backup_|create_backup|write_report|export_xlsx|set_setting|set_dropdown_options)/;
+const KEEPS_RECORDS = /^(ping|scan_pendencias|qualis_preview|qualis_import|qualis_info|qualis_list|citescore_data|citescore_key_status|citescore_test_key|journal_metrics|banca_|biblio_data|discentes_report|classify_diagnostics|get_|read_|select_|pick_|open_|reveal_|list_|preview_|inspect_|resolve_|find_|suggest_|extract_|analyze_|pdf_|check_|compress_|backup_|create_backup|write_report|export_xlsx|set_setting|set_dropdown_options)/;
 let allRecordsCache = null;
 
 async function getAllRecordsCached() {
@@ -776,6 +817,16 @@ export const api = {
   backupEstimate: () => invokeCommand("backup_estimate"),
   pickBackupTarget: (includeFiles) => invokeCommand("pick_backup_target", { includeFiles }),
   createBackup: (path, includeFiles) => invokeCommand("create_backup", { path, includeFiles }),
+  /** Pacote de inscrição em concurso: .zip com o banco e os comprovantes, com o nome do candidato. */
+  exportInscricao: (path, pdfPath = null) => invokeCommand("export_inscricao", { path, pdfPath }),
+  /** Banca avaliadora: escolhe pacotes, importa (extrai na pasta de dados), lê registros e remove. */
+  pickPacotes: () => invokeCommand("pick_pacotes"),
+  bancaImportar: (processo, path) => invokeCommand("banca_importar", { processo, path }),
+  bancaRegistros: (processo, candidato) => invokeCommand("banca_registros", { processo, candidato }),
+  bancaRemover: (processo, candidato = null) => invokeCommand("banca_remover", { processo, candidato }),
+  bancaMetricas: (processo, candidatos) => invokeCommand("banca_metricas", { processo, candidatos }),
+  bancaCitescoreFetch: (processo, candidatos, todos = false) => invokeCommand("banca_citescore_fetch", { processo, candidatos, todos }),
+  bancaOpenalexRevistas: (issns) => invokeCommand("banca_openalex_revistas", { issns }),
   pickBackupFile: () => invokeCommand("pick_backup_file"),
   inspectBackup: (path) => invokeCommand("inspect_backup", { path }),
   restoreBackup: (path, restoreDb, restoreFiles, overwrite) => invokeCommand("restore_backup", { path, restoreDb, restoreFiles, overwrite }),

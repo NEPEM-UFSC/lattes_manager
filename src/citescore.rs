@@ -410,7 +410,7 @@ pub fn store(conn: &Connection, issn: &str, r: &Consulta) -> Result<(), String> 
     .map_err(|e| e.to_string())
 }
 
-struct Artigo {
+pub struct Artigo {
     id: i64,
     titulo: String,
     ano: Option<i64>,
@@ -418,7 +418,8 @@ struct Artigo {
     issn: Option<String>,
 }
 
-fn load_artigos(conn: &Connection) -> Result<Vec<Artigo>, String> {
+/// Artigos (produções cujo tipo começa por "Artigo") de um banco: o do usuário ou o de um candidato.
+pub fn load_artigos(conn: &Connection) -> Result<Vec<Artigo>, String> {
     let mut st = conn
         .prepare("SELECT id, titulo, ano, journal, issn, tipo FROM producoes")
         .map_err(|e| e.to_string())?;
@@ -473,7 +474,24 @@ fn issn_por_artigo(artigos: &[Artigo]) -> HashMap<i64, String> {
 /// ISSNs a consultar: os das revistas dos artigos; sem `todos`, só os que ainda não estão na tabela.
 pub fn issns_pendentes(conn: &Connection, todos: bool) -> Result<Vec<String>, String> {
     let artigos = load_artigos(conn)?;
-    let mut issns: BTreeSet<String> = issn_por_artigo(&artigos).into_values().collect();
+    filtrar_pendentes(
+        conn,
+        issn_por_artigo(&artigos).into_values().collect(),
+        todos,
+    )
+}
+
+/// ISSNs das revistas de uma lista de artigos (de qualquer banco).
+pub fn issns_de(artigos: &[Artigo]) -> BTreeSet<String> {
+    issn_por_artigo(artigos).into_values().collect()
+}
+
+/// Tira de `issns` os que já estão na tabela de CiteScore (a menos que `todos`).
+pub fn filtrar_pendentes(
+    conn: &Connection,
+    mut issns: BTreeSet<String>,
+    todos: bool,
+) -> Result<Vec<String>, String> {
     if !todos {
         let mut st = conn
             .prepare("SELECT issn FROM citescore")
@@ -611,12 +629,23 @@ pub struct MetricasRevista {
     pub url: Option<String>,
     /// Revista consultada e não encontrada no Scopus.
     pub fora_scopus: bool,
+    /// ISSN usado para achar a revista (o do artigo ou o de outro artigo da mesma revista).
+    pub issn: Option<String>,
 }
 
 /// Métricas de cada artigo (só os que têm alguma), pelo ISSN ou pelo nome da revista.
 pub fn por_producao(conn: &Connection) -> Result<HashMap<i64, MetricasRevista>, String> {
     let artigos = load_artigos(conn)?;
-    let mapa = issn_por_artigo(&artigos);
+    por_artigos(conn, &artigos)
+}
+
+/// Métricas dos artigos de outro banco (ex.: o de um candidato), com a tabela do Qualis e o
+/// CiteScore já consultados guardados em `conn` (o banco do usuário).
+pub fn por_artigos(
+    conn: &Connection,
+    artigos: &[Artigo],
+) -> Result<HashMap<i64, MetricasRevista>, String> {
+    let mapa = issn_por_artigo(artigos);
     let itens: Vec<(i64, Option<String>, Option<String>)> = artigos
         .iter()
         .map(|a| (a.id, mapa.get(&a.id).cloned(), a.journal.clone()))
@@ -655,9 +684,10 @@ pub fn por_producao(conn: &Connection) -> Result<HashMap<i64, MetricasRevista>, 
         .map(|l| (l.0.clone(), l))
         .collect();
     let mut out = HashMap::new();
-    for a in &artigos {
+    for a in artigos {
         let mut m = MetricasRevista {
             qualis_capes: estratos.get(&a.id).cloned(),
+            issn: mapa.get(&a.id).cloned(),
             ..Default::default()
         };
         if let Some((_, status, ano, citescore, percentil, area, sjr, snip, sid)) =

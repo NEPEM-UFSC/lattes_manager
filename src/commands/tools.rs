@@ -640,12 +640,22 @@ pub async fn citescore_fetch(
     state: tauri::State<'_, AppState>,
     todos: Option<bool>,
 ) -> Result<CiteScoreFetch, String> {
-    use tauri::Emitter;
-    let key = crate::citescore::key().ok_or("Configure a chave da API da Elsevier primeiro.")?;
     let issns = {
         let conn = state.db.lock().map_err(|e| e.to_string())?;
         crate::citescore::issns_pendentes(&conn, todos.unwrap_or(false))?
     };
+    buscar_citescore(app, &state, issns).await
+}
+
+/// Consulta os ISSNs na Elsevier e grava o resultado na tabela de CiteScore do banco do usuário
+/// (que serve de cache também para as revistas dos candidatos da banca).
+pub async fn buscar_citescore(
+    app: tauri::AppHandle,
+    state: &AppState,
+    issns: Vec<String>,
+) -> Result<CiteScoreFetch, String> {
+    use tauri::Emitter;
+    let key = crate::citescore::key().ok_or("Configure a chave da API da Elsevier primeiro.")?;
     let total = issns.len();
     let app2 = app.clone();
     let (resultados, erro) = tauri::async_runtime::spawn_blocking(move || {

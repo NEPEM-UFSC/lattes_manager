@@ -15,6 +15,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+mod banca;
 mod baremas;
 mod cadastro;
 mod files;
@@ -26,6 +27,7 @@ mod update;
 mod viewer;
 mod xml;
 
+pub use banca::*;
 pub use baremas::*;
 pub use cadastro::*;
 pub use files::*;

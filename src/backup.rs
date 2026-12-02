@@ -28,6 +28,9 @@ pub struct Manifest {
     pub files_bytes: u64,
     #[serde(default)]
     pub folders: Vec<String>,
+    /// Pacote de inscrição em concurso: nome do candidato (ver banca.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidato: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -202,6 +205,30 @@ pub fn write_zip(
     include_files: bool,
     version: &str,
     dest: &Path,
+    progress: impl FnMut(usize, usize, &str),
+) -> Result<BackupResult, String> {
+    write_zip_with(
+        snapshot,
+        root,
+        folders,
+        include_files,
+        version,
+        dest,
+        None,
+        progress,
+    )
+}
+
+/// Como `write_zip`, marcando no manifesto o nome do candidato (pacote de inscrição).
+#[allow(clippy::too_many_arguments)]
+pub fn write_zip_with(
+    snapshot: &Path,
+    root: &Path,
+    folders: &[String],
+    include_files: bool,
+    version: &str,
+    dest: &Path,
+    candidato: Option<&str>,
     mut progress: impl FnMut(usize, usize, &str),
 ) -> Result<BackupResult, String> {
     use zip::write::SimpleFileOptions;
@@ -219,6 +246,7 @@ pub fn write_zip(
         files: files.len(),
         files_bytes: files.iter().map(|f| f.2).sum(),
         folders: folders.to_vec(),
+        candidato: candidato.map(|s| s.to_string()),
     };
     // grava num temporário ao lado e renomeia no fim: um backup interrompido não fica pela metade
     let tmp = dest.with_extension("zip.part");
@@ -545,7 +573,7 @@ pub fn verify_integrity(path: &Path) -> Result<IntegrityReport, String> {
 }
 
 /// Caminho seguro dentro da raiz (sem "..", sem caminhos absolutos).
-fn safe_rel(name: &str) -> Option<PathBuf> {
+pub fn safe_rel(name: &str) -> Option<PathBuf> {
     let p = Path::new(name);
     let mut out = PathBuf::new();
     for c in p.components() {

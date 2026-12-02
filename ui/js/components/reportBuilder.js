@@ -4,7 +4,7 @@ import { api } from "../api.js";
 import { easyClose } from "../theme.js";
 import { CATEGORY_SCHEMAS, escapeHtml, showToast, compareActivity } from "../utils.js";
 import { PALETTE } from "./charts.js";
-import { loadPhoto, loadProfile, PROFILE_FIELDS } from "./profile.js";
+import { coverRows, loadPhoto, loadProfile, PROFILE_FIELDS } from "./profile.js";
 import { makeSortable } from "../sortable.js";
 import { resolveBaremas, scoreRecords } from "../scoring.js";
 import { REPORT_THEMES, DEFAULT_THEME, getTheme } from "../pdf/themes.js";
@@ -129,6 +129,66 @@ export async function buildCategoryPreview(cat, records, { onProgress, firstPage
     version,
     onProgress,
   });
+}
+
+/**
+ * PDF completo do currículo: todas as categorias e todos os registros (com os comprovantes
+ * anexados), na ordem do gerador, com a capa do perfil e o design escolhido por último no
+ * gerador. Usado no pacote de inscrição em concursos. Devolve o resultado de `buildReport`.
+ */
+export async function buildFullDossier({ onProgress, compress = true } = {}) {
+  const [, data, profile, photo, version, order, last] = await Promise.all([
+    loadLibs(),
+    api.getAllRecords(),
+    loadProfile().catch(() => null),
+    loadPhoto().catch(() => null),
+    api.getAppVersion().catch(() => "1.0.0"),
+    api.getSetting(ORDER_KEY).catch(() => null),
+    api.getSetting(LAST_KEY).catch(() => null),
+  ]);
+  try {
+    const keys = Object.keys(CATEGORY_SCHEMAS).filter((k) => !CATEGORY_SCHEMAS[k]?.legacy);
+    const catOrder = Array.isArray(order?.cats) ? order.cats : [];
+    const rank = (k) => (catOrder.includes(k) ? catOrder.indexOf(k) : 1000 + keys.indexOf(k));
+    const sections = [];
+    for (const cat of [...keys].sort((a, b) => rank(a) - rank(b))) {
+      const recs = [...((data || {})[cat] || [])];
+      if (!recs.length) continue;
+      const ord = (order?.tipos && order.tipos[cat]) || [];
+      const tipoRank = (t) => (ord.includes(t) ? ord.indexOf(t) : Infinity);
+      const tipos = [...new Set(recs.map((r) => r.tipo || "Sem tipo"))].sort((a, b) => tipoRank(a) - tipoRank(b) || compareActivity(cat, a, b));
+      const pos = new Map(tipos.map((t, i) => [t, i]));
+      const label = (r) => String(describe(cat, r).title || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+      recs.sort((a, b) => pos.get(a.tipo || "Sem tipo") - pos.get(b.tipo || "Sem tipo") || (b.ano || 0) - (a.ano || 0) || label(a).localeCompare(label(b), "pt-BR"));
+      sections.push({
+        cat,
+        name: CATEGORY_SCHEMAS[cat].group,
+        color: PALETTE[cat] || "#6366f1",
+        grouped: true,
+        items: recs.map((r) => ({ ...describe(cat, r), ano: r.ano, tipo: r.tipo, path: r.path && String(r.path).trim() ? r.path : null, attachments: r.attachments, url: linkOf(r) })),
+      });
+    }
+    if (!sections.length) return null;
+    const years = Object.values(data || {}).flat().map((r) => r.ano).filter((y) => y > 1950 && y < 2100);
+    const v = profile?.values || {};
+    return await (await import("../pdf/buildReport.js")).buildReport({
+      profile: { nome: v.nome || "", resumo: v.resumo || "", rows: profile ? coverRows(profile) : [], photo: photo && profile?.include?.foto !== false ? photo.bytes : null },
+      title: "Currículo e comprovantes",
+      subtitle: sections.map((s) => s.name).join(" · "),
+      periodLabel: years.length ? `${Math.min(...years)} – ${Math.max(...years)}` : "",
+      includeResumo: Boolean(v.resumo) && profile?.include?.resumo !== false,
+      firstPageOnly: false,
+      compress: Boolean(compress),
+      qr: false,
+      qrCols: 4,
+      design: getTheme(last?.design).id,
+      sections,
+      version,
+      onProgress,
+    });
+  } finally {
+    if (photo?.url) URL.revokeObjectURL(photo.url);
+  }
 }
 
 export class ReportBuilder {

@@ -5,6 +5,8 @@ import { CATEGORY_SCHEMAS, escapeHtml, showToast, renderTipoBadge } from "../uti
 import { ProofPickerModal } from "./proofPicker.js";
 import { renderOpenAlexTool, renderOrcidSyncTool } from "./tools/academicTools.js";
 import { renderScoreCalculatorTool, renderBibExporterTool } from "./tools/scoreAndBibTools.js";
+import { renderInscricaoTool, renderBancaTool } from "./tools/bancaTool.js";
+import { renderBaremaEditor } from "./tools/baremaEditor.js";
 import { renderPendenciasTool } from "./tools/pendenciasTool.js";
 import { renderQualisTool } from "./tools/qualisTool.js";
 import { renderDiscentesTool } from "./tools/discentesTool.js";
@@ -419,6 +421,12 @@ const TOOL_CLASSES = [
     subtitle: "Localize, vincule, audite, verifique e renomeie comprovantes e pastas do currículo no disco.",
   },
   {
+    id: "concursos",
+    icon: "🏛️",
+    title: "Concursos & Bancas Avaliadoras",
+    subtitle: "Gere o pacote do seu currículo para inscrição ou, como banca, importe os currículos dos candidatos, pontue pelo barema, classifique e gere a ata.",
+  },
+  {
     id: "utilitarios",
     icon: "✨",
     title: "Padronização, Utilitários & Backup",
@@ -467,7 +475,8 @@ const TOOLS = [
 
   // Produções & Métricas
   ["openalex_metrics", "📈", "Métricas OpenAlex (Gratuitas)", "Consulte citações, índice h, acesso aberto, ISSN e coautores diretamente pela API aberta da OpenAlex (sem chave paga).", "producoes"],
-  ["score_calculator", "🧮", "Simulador de Pontuação (Progressão / PQ)", "Calcule sua pontuação por interstício com baremas editáveis (CPPD/UFSC, PQ CNPq, Concursos) e exporte a planilha em Excel.", "producoes"],
+  ["baremas", "📐", "Cadastro de baremas", "Crie e edite tabelas de pontuação (progressão, PQ, concursos, editais): grupos, itens, filtros, pesos, tetos e documentos. Usadas no Simulador, no PDF de comprovantes e na Banca avaliadora.", "producoes"],
+  ["score_calculator", "🧮", "Simulador de Pontuação", "Escolha um barema e um período e veja quanto o seu currículo pontua, com a planilha em Excel e o pacote de comprovantes do interstício.", "producoes"],
   ["scholar", "🎓", "Citações Google Scholar (SerpApi)", "Extraia métricas (índice H, i10 e citações) e atualize os artigos publicados no banco de dados automaticamente.", "producoes"],
   ["dois", "🔗", "Extrair DOI dos artigos", "Varre as produções sem DOI: lê o DOI de dentro do PDF anexado e, se não houver, procura pelo título na Crossref.", "producoes"],
   ["pdfs", "⚡", "Baixar PDFs pelos DOIs (lote)", "Itera sobre as produções sem comprovante (ex.: após importar XML), resolve os DOIs de acesso aberto e salva os PDFs na pasta de Produções.", "producoes"],
@@ -485,6 +494,10 @@ const TOOLS = [
   ["verificar", "🩺", "Verificar arquivos", "Encontra registros cujo arquivo sumiu da pasta e arquivos nas pastas que não estão ligados a nenhum registro.", "arquivos"],
   ["renomear", "🏷️", "Renomear comprovantes", "Renomeia os arquivos pelo título do registro: 001_titulo_do_trabalho.pdf (sem acentos, com _), atualizando os vínculos.", "arquivos"],
 
+  // Concursos & Bancas
+  ["inscricao", "📦", "Exportar currículo para inscrição", "Gera o pacote (.zip) com seus registros e todos os comprovantes, para enviar na inscrição de um concurso ou processo seletivo.", "concursos"],
+  ["banca", "⚖️", "Banca avaliadora de currículos", "Importe os pacotes dos candidatos, pontue todos pelo barema do edital, confira os comprovantes, classifique e gere a ata de avaliação assinada pela banca.", "concursos"],
+
   // Padronização, Utilitários & Backup
   ["bib_exporter", "📖", "Exportador Bibliográfico (BibTeX / RIS / ABNT)", "Exporte suas produções filtradas em BibTeX (.bib), RIS (.ris), ABNT ou Vancouver prontos para Zotero, Overleaf e relatórios.", "utilitarios"],
   ["padronizar", "✨", "Padronizar textos dos registros", "Corrige MAIÚSCULAS, espaços duplos e capitalização de nomes de alunos, títulos e periódicos — com prévia antes de aplicar.", "utilitarios"],
@@ -493,8 +506,9 @@ const TOOLS = [
 ];
 
 export class ToolsView {
-  constructor({ container, onChanged, openLinker, fetchPdf, onCreateWithData, openRecord, openReport }) {
+  constructor({ container, onChanged, openLinker, fetchPdf, onCreateWithData, openRecord, openReport, previewer = null }) {
     this.el = container;
+    this.previewer = previewer;
     this.onChanged = onChanged;
     this.openLinker = openLinker;
     this.fetchPdf = fetchPdf;
@@ -552,10 +566,98 @@ export class ToolsView {
   }
 
   render() {
+    // gaveta de edição do Cadastro de baremas (fica no <body>): some ao sair da ferramenta
+    if (this.active !== "baremas") document.getElementById("be-drawer-root")?.remove();
     if (this.active) return this.renderTool();
-    const visibleClasses = this.activeClass === "all"
-      ? TOOL_CLASSES
-      : TOOL_CLASSES.filter((c) => c.id === this.activeClass);
+    const total = TOOLS.length;
+    this.el.innerHTML = `
+      <div class="tl-wrap">
+        <div class="tl-search">
+          <span class="tl-search-ic" aria-hidden="true">🔍</span>
+          <input type="search" id="tl-q" class="form-input" placeholder="Buscar ferramenta: backup, Qualis, DOI, barema, renomear…" value="${escapeHtml(this.query || "")}" aria-label="Buscar ferramentas" autocomplete="off" spellcheck="false" />
+          <span class="tl-search-n" aria-live="polite"></span>
+        </div>
+        <div class="tl-class-bar">
+          <button type="button" class="tl-class-pill ${this.activeClass === "all" ? "on" : ""}" data-tool-class="all">
+            🧰 Todas (${total})
+          </button>
+          ${TOOL_CLASSES.map((cls) => {
+            const count = TOOLS.filter((t) => t[4] === cls.id).length;
+            return `<button type="button" class="tl-class-pill ${this.activeClass === cls.id ? "on" : ""}" data-tool-class="${cls.id}">
+              ${cls.icon} ${escapeHtml(cls.title)} (${count})
+            </button>`;
+          }).join("")}
+        </div>
+        <div class="tl-sections"></div>
+      </div>`;
+
+    this.el.querySelectorAll("[data-tool-class]").forEach((b) =>
+      b.addEventListener("click", () => {
+        this.activeClass = b.dataset.toolClass;
+        this.render();
+      })
+    );
+    const q = this.el.querySelector("#tl-q");
+    q.addEventListener("input", () => {
+      this.query = q.value;
+      this.renderSections();
+    });
+    q.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && q.value) {
+        e.stopPropagation();
+        q.value = this.query = "";
+        this.renderSections();
+      } else if (e.key === "Enter") {
+        // Enter abre a primeira ferramenta encontrada
+        const first = this.el.querySelector(".tl-sections [data-tool]");
+        if (first) this.open(first.dataset.tool);
+      }
+    });
+    this.renderSections();
+    if (this.query) {
+      q.focus();
+      q.setSelectionRange(q.value.length, q.value.length);
+    }
+  }
+
+  /** Seções e cartões, filtrados pela classe escolhida e pela busca (só esta parte é redesenhada ao digitar). */
+  renderSections() {
+    const fold = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+    const termos = fold(this.query).split(/\s+/).filter(Boolean);
+    const busca = termos.length > 0;
+    // buscando, procura em todas as classes
+    const visibleClasses = this.activeClass === "all" || busca ? TOOL_CLASSES : TOOL_CLASSES.filter((c) => c.id === this.activeClass);
+    const casa = (t) => {
+      if (!busca) return true;
+      const cls = TOOL_CLASSES.find((c) => c.id === t[4]);
+      const hay = fold(`${t[2]} ${t[3]} ${cls?.title || ""} ${t[0]}`);
+      return termos.every((w) => hay.includes(w));
+    };
+    // realça os termos buscados (texto já escapado; compara sem acentos)
+    const realce = (txt) => {
+      const esc = escapeHtml(txt);
+      if (!busca) return esc;
+      const f = fold(esc);
+      const marks = [];
+      for (const w of termos) {
+        let k = f.indexOf(w);
+        while (k >= 0) {
+          marks.push([k, k + w.length]);
+          k = f.indexOf(w, k + w.length);
+        }
+      }
+      if (!marks.length) return esc;
+      marks.sort((a, b) => a[0] - b[0]);
+      let out = "", pos = 0;
+      for (const [a, b] of marks) {
+        if (a < pos) continue;
+        // não corta entidades HTML (&amp; etc.)
+        if (esc.lastIndexOf("&", a) > esc.lastIndexOf(";", a)) continue;
+        out += esc.slice(pos, a) + `<mark>${esc.slice(a, b)}</mark>`;
+        pos = b;
+      }
+      return out + esc.slice(pos);
+    };
 
     let cardIndex = 0;
     const renderCard = ([k, ic, t, d]) => {
@@ -567,56 +669,43 @@ export class ToolsView {
         : finished
           ? `<span style="display:inline-block;margin-top:6px;padding:2px 8px;border-radius:12px;font-size:10.5px;font-weight:700;background:var(--success-bg,rgba(34,197,94,0.12));color:var(--success-text);">✓ Concluído (ver resultados)</span>`
           : "";
-      return `<button type="button" class="tl-card" data-tool="${k}" style="--i:${i}">
+      return `<button type="button" class="tl-card" data-tool="${k}" style="--i:${busca ? 0 : i}">
             <span class="tl-ic">${ic}</span>
             <div class="tl-card-body">
-              <b>${escapeHtml(t)}</b>
-              <span>${escapeHtml(d)}</span>
+              <b>${realce(t)}</b>
+              <span>${realce(d)}</span>
               ${pill}
             </div>
             <i class="tl-go">→</i></button>`;
     };
 
-    this.el.innerHTML = `
-      <div class="tl-wrap">
-        <div class="tl-class-bar">
-          <button type="button" class="tl-class-pill ${this.activeClass === "all" ? "on" : ""}" data-tool-class="all">
-            🧰 Todas (${TOOLS.length})
-          </button>
-          ${TOOL_CLASSES.map((cls) => {
-            const count = TOOLS.filter((t) => t[4] === cls.id).length;
-            return `<button type="button" class="tl-class-pill ${this.activeClass === cls.id ? "on" : ""}" data-tool-class="${cls.id}">
-              ${cls.icon} ${escapeHtml(cls.title)} (${count})
-            </button>`;
-          }).join("")}
-        </div>
-        <div class="tl-sections">
-          ${visibleClasses.map((cls) => {
-            const items = TOOLS.filter((t) => t[4] === cls.id);
-            return `<section class="tl-section">
-              <div class="tl-section-head">
-                <span class="tl-section-ic">${cls.icon}</span>
-                <div>
-                  <h3 class="tl-section-title">${escapeHtml(cls.title)}</h3>
-                  <p class="tl-section-sub">${escapeHtml(cls.subtitle)}</p>
-                </div>
-                <span class="tl-section-count">${items.length} ferramenta${items.length === 1 ? "" : "s"}</span>
-              </div>
-              <div class="tl-grid">
-                ${items.map(renderCard).join("")}
-              </div>
-            </section>`;
-          }).join("")}
-        </div>
-      </div>`;
-
-    this.el.querySelectorAll("[data-tool-class]").forEach((b) =>
-      b.addEventListener("click", () => {
-        this.activeClass = b.dataset.toolClass;
-        this.render();
+    let achadas = 0;
+    const html = visibleClasses
+      .map((cls) => {
+        const items = TOOLS.filter((t) => t[4] === cls.id && casa(t));
+        achadas += items.length;
+        if (!items.length) return "";
+        return `<section class="tl-section">
+          <div class="tl-section-head">
+            <span class="tl-section-ic">${cls.icon}</span>
+            <div>
+              <h3 class="tl-section-title">${escapeHtml(cls.title)}</h3>
+              <p class="tl-section-sub">${escapeHtml(cls.subtitle)}</p>
+            </div>
+            <span class="tl-section-count">${items.length} ferramenta${items.length === 1 ? "" : "s"}</span>
+          </div>
+          <div class="tl-grid">
+            ${items.map(renderCard).join("")}
+          </div>
+        </section>`;
       })
-    );
-    this.el.querySelectorAll("[data-tool]").forEach((b) => b.addEventListener("click", () => this.open(b.dataset.tool)));
+      .join("");
+    const box = this.el.querySelector(".tl-sections");
+    box.innerHTML = html || `<div class="tl-search-empty"><b>Nenhuma ferramenta encontrada para “${escapeHtml(this.query.trim())}”.</b><span>Tente outra palavra (ex.: comprovante, Excel, PDF, XML, citações).</span></div>`;
+    const n = this.el.querySelector(".tl-search-n");
+    if (n) n.textContent = busca ? `${achadas} de ${TOOLS.length}${achadas ? " · Enter abre a primeira" : ""}` : "";
+    this.el.querySelector(".tl-class-bar")?.classList.toggle("dim", busca);
+    box.querySelectorAll("[data-tool]").forEach((b) => b.addEventListener("click", () => this.open(b.dataset.tool)));
   }
 
   open(k) {
@@ -661,6 +750,9 @@ export class ToolsView {
       orcid_sync: () => renderOrcidSyncTool(this),
       openalex_metrics: () => renderOpenAlexTool(this),
       score_calculator: () => renderScoreCalculatorTool(this),
+      baremas: () => renderBaremaEditor(this),
+      inscricao: () => renderInscricaoTool(this),
+      banca: () => renderBancaTool(this),
       bib_exporter: () => renderBibExporterTool(this),
       backup: () => this.toolBackup(),
       formatar: () => this.toolFormat(),

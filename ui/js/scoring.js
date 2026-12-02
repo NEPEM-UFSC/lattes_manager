@@ -5,11 +5,28 @@ import { CATEGORY_SCHEMAS, horasAtuacao, semestresRegistro } from "./utils.js";
 
 export const CUR_YEAR = new Date().getFullYear();
 
+/** Categorias do currículo em que o item procura registros (a primeira é a principal). */
+export function categoriasDe(rule) {
+  return [...new Set([rule?.category, ...(Array.isArray(rule?.categories) ? rule.categories : [])].filter(Boolean))];
+}
+
+/** Remove prefixo numérico antigo do rótulo (ex.: "1.2.1.1 ", "1. ", "I.1 ") para exibir numeração automática. */
+export function labelSemCodigo(label, item) {
+  let s = String(label || "").trim();
+  if (item) {
+    const esc = String(item).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    s = s.replace(new RegExp(`^${esc}[.\\s:\\-–]+`, "i"), "");
+  }
+  return s.replace(/^(?:[IVX]+\.\d+(?:\.\d+)*|\d+\.\d+(?:\.\d+)*|\d+\.)\s+/i, "").trim();
+}
+
 export function cloneRules(rules) {
   return rules.map((r) => ({
     id: r.id,
     label: r.label,
     category: r.category,
+    // mais de uma categoria (ex.: Patentes + Inovação): o item procura registros em todas
+    ...(categoriasDe(r).length > 1 ? { categories: categoriasDe(r) } : {}),
     match: { ...(r.match || {}) },
     weight: Number(r.weight || 0),
     cap: r.cap != null && r.cap !== "" ? Number(r.cap) : null,
@@ -198,9 +215,132 @@ export const UFSC_CONCURSO_GRUPOS = [
 ];
 
 /** Itens da tabela mapeados para as categorias e os tipos do Lattes. A ordem importa (1º critério que atender). */
+/**
+ * PPGRGV/UFSC – seleção de Mestrado: tabela de pontuação do Curriculum vitae (17 itens).
+ * Pontos = quantidade × valor do item (itens "(ano)" contam por ano de atividade); o item 17
+ * vale no máximo 1 ponto. Nota final entre os candidatos: maior pontuação = 10, menor = 7.
+ * Dentro de cada categoria, cada registro conta no primeiro item que atender (ordem abaixo).
+ */
+function ppgrgvMestradoRules() {
+  const c = (id, item, category, label, weight, match, base, cap = null) => ({
+    id, item, category, label, weight, cap, match, ...(base ? { base } : {}),
+  });
+  const IC = "inicia[çc][ãa]o (cient[íi]fica|tecnol[óo]gica)|pibic|pibit|pibiti|bolsista de ic";
+  return [
+    // ----- produções -----
+    c("rgv_artigo", "1", "producoes", "Trabalhos completos em periódicos", 6, { tipoRegex: "artigo", tipoNotRegex: "divulga" }),
+    c("rgv_capitulo", "2", "producoes", "Capítulo de livro com ISBN", 3, { tipoRegex: "cap[íi]tulo" }),
+    c("rgv_res_exp", "4", "producoes", "Resumos expandidos em congressos", 0.5, { tipoRegex: "expandido|resumos? completos?|trabalhos? completos? em anais" }),
+    c("rgv_resumo", "3", "producoes", "Resumos em congressos", 0.25, { tipoRegex: "resumo" }),
+    c("rgv_oral_prod", "5", "producoes", "Apresentação oral", 1, { tipoRegex: "trabalho|palestra|apresenta" }),
+    c("rgv_curso_prod", "9", "producoes", "Cursos, realizados ou ministrados, relevantes ao PPGRGV", 0.25, { tipoRegex: "curso" }),
+    c("rgv_divulg_prod", "6", "producoes", "Trabalhos de divulgação científica", 0.25, { tipoRegex: "jornal|revista|divulga|m[íi]dia|r[áa]dio|tv|blog" }),
+    // ----- eventos -----
+    c("rgv_oral_ev", "5", "eventos", "Apresentação oral", 1, { textoRegex: "apresenta[çc][ãa]o oral|comunica[çc][ãa]o oral|\\boral\\b|palestra|palestrante|conferencista" }),
+    // ----- educação e popularização de C&T -----
+    c("rgv_curso_edu", "9", "educacao_popularizacao", "Cursos, realizados ou ministrados, relevantes ao PPGRGV", 0.25, { tipoRegex: "curso" }),
+    c("rgv_divulg", "6", "educacao_popularizacao", "Trabalhos de divulgação científica", 0.25, { fallback: true }),
+    // ----- formação -----
+    c("rgv_especializacao", "10", "formacao", "Especialização (360 h ou mais), relevante ao PPGRGV", 10, { textoRegex: "especializa|lato sensu|\\bmba\\b|resid[êe]ncia" }),
+    c("rgv_aperfeicoamento", "11", "formacao", "Aperfeiçoamento (180 h), relevante ao PPGRGV", 5, { textoRegex: "aperfei[çc]oamento" }),
+    c("rgv_disciplina", "12", "formacao", "Disciplina cursada em PPG e relevante ao PPGRGV", 1, { textoRegex: "disciplina|aluno especial|aluna especial" }),
+    c("rgv_curso_form", "9", "formacao", "Cursos, realizados ou ministrados, relevantes ao PPGRGV", 0.25, { tipoRegex: "curta|extens|complementar|curso" }),
+    // ----- atuação (contam por ano de atividade) -----
+    c("rgv_estagio", "7", "atuacao", "Estágios e monitorias (ano)", 1.5, { textoRegex: "est[áa]gi|monitor" }, "ano"),
+    c("rgv_ic", "8", "atuacao", "Iniciação com bolsa (ano)", 2, { textoRegex: IC }, "ano"),
+    c("rgv_ensino", "13", "atuacao", "Atividades de ensino (ano)", 1, { textoRegex: "ensino|doc[êe]ncia|professor|disciplina|tutor" }, "ano"),
+    c("rgv_pesquisa", "14", "atuacao", "Atividades de pesquisa (ano)", 1, { textoRegex: "pesquis" }, "ano"),
+    c("rgv_extensao", "15", "atuacao", "Atividades de extensão (ano)", 1, { textoRegex: "extens[ãa]o|extensionista" }, "ano"),
+    c("rgv_profissional", "16", "atuacao", "Exercício profissional comprovado relevante ao PPGRGV (ano)", 0.5, { fallback: true }, "ano"),
+    // ----- projetos (contam por ano de participação) -----
+    c("rgv_ic_proj", "8", "projetos", "Iniciação com bolsa (ano)", 2, { textoRegex: IC }, "ano"),
+    c("rgv_ensino_proj", "13", "projetos", "Atividades de ensino (ano)", 1, { tipoRegex: "ensino" }, "ano"),
+    c("rgv_extensao_proj", "15", "projetos", "Atividades de extensão (ano)", 1, { tipoRegex: "extens" }, "ano"),
+    c("rgv_pesquisa_proj", "14", "projetos", "Atividades de pesquisa (ano)", 1, { fallback: true }, "ano"),
+    // ----- 17: outras atividades relevantes (máximo de 1 ponto, somando todas as categorias) -----
+    c("rgv_outras_ev", "17", "eventos", "Outras atividades relevantes ao PPGRGV (máximo de 1 ponto)", 1, { fallback: true }, null, 1),
+    c("rgv_outras_prem", "17", "dadosgerais", "Outras atividades relevantes ao PPGRGV (máximo de 1 ponto)", 1, { tipoRegex: "pr[êe]mio|t[íi]tulo|idioma" }, null, 1),
+    c("rgv_outras_pat", "17", "patentes", "Outras atividades relevantes ao PPGRGV (máximo de 1 ponto)", 1, { fallback: true }, null, 1),
+    c("rgv_outras_inov", "17", "inovacao", "Outras atividades relevantes ao PPGRGV (máximo de 1 ponto)", 1, { fallback: true }, null, 1),
+    c("rgv_outras_prod", "17", "producoes", "Outras atividades relevantes ao PPGRGV (máximo de 1 ponto)", 1, { fallback: true }, null, 1),
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// PPGRGV/UFSC — Seleção de Doutorado (Anexo 6 — Curriculum vitae)
+// ---------------------------------------------------------------------------
+
+export const PPGRGV_DOUTORADO_GRUPOS = [
+  { id: "g_prod", name: "1.2.1 Produção Científica e Tecnológica (45%)", cap: null },
+  { id: "g_grad", name: "1.2.2 Formação Durante a Graduação (15%)", cap: null },
+  { id: "g_comp", name: "1.2.3 Formação Complementar (15%)", cap: null },
+  { id: "g_exp", name: "1.2.4 Experiência Profissional (15%)", cap: null },
+];
+
+/**
+ * Anexo 6 — Pontuação do Curriculum Vitae para seleção de Doutorado do PPGRGV/UFSC.
+ * Artigos completos em periódicos pontuam conforme F.I./Qualis (A1 > 2,0 -> 10; A2/A3 -> 8; A4/B1 -> 6; B2–B4 -> 5; C/SQ -> 3).
+ */
+function ppgrgvDoutoradoRules() {
+  const c = (id, group, item, category, label, weight, match, base = null, cap = null) => ({
+    id, group, item, category, label, weight, cap, match, ...(base ? { base } : {}),
+  });
+  const IC = "inicia[çc][ãa]o (cient[íi]fica|tecnol[óo]gica)|pibic|pibit|pibiti|bolsista de ic";
+  return [
+    // ----- 1.2.1 Produção Científica e Tecnológica -----
+    c("rgvd_art_fi2", "g_prod", "1.2.1.1", "producoes", "Artigos completos em Periódicos — F.I. > 2,0 (Qualis A1)", 10, { tipoRegex: "artigo", tipoNotRegex: "divulga", qualisRegex: "^A1$" }),
+    c("rgvd_art_fi1", "g_prod", "1.2.1.2", "producoes", "Artigos completos em Periódicos — F.I. 1,0 a 1,99 (Qualis A2/A3)", 8, { tipoRegex: "artigo", tipoNotRegex: "divulga", qualisRegex: "^A[23]$" }),
+    c("rgvd_art_fi05", "g_prod", "1.2.1.3", "producoes", "Artigos completos em Periódicos — F.I. 0,5 a 0,99 (Qualis A4/B1)", 6, { tipoRegex: "artigo", tipoNotRegex: "divulga", qualisRegex: "^(A4|B1)$" }),
+    c("rgvd_art_fi0", "g_prod", "1.2.1.4", "producoes", "Artigos completos em Periódicos — F.I. < 0,49 (Qualis B2–B4)", 5, { tipoRegex: "artigo", tipoNotRegex: "divulga", qualisRegex: "^B[2-4]$" }),
+    c("rgvd_art_semfi", "g_prod", "1.2.1.5", "producoes", "Artigos completos em Periódicos — Sem F.I. (C/SQ)", 3, { tipoRegex: "artigo", tipoNotRegex: "divulga" }),
+    c("rgvd_cap", "g_prod", "1.2.1.6", "producoes", "Capítulos de livro", 5, { tipoRegex: "cap[íi]tulo" }),
+    c("rgvd_anais", "g_prod", "1.2.1.7", "producoes", "Artigos completos ou publicados em anais", 2.5, { tipoRegex: "complet|expandido|anais" }),
+    c("rgvd_resumo", "g_prod", "1.2.1.8", "producoes", "Resumos em Congressos", 0.25, { tipoRegex: "resumo" }),
+    c("rgvd_oral_prod", "g_prod", "1.2.1.9", "producoes", "Apresentação oral", 0.25, { tipoRegex: "apresenta|palestra|comunica" }),
+    c("rgvd_oral_ev", "g_prod", "1.2.1.9", "eventos", "Apresentação oral (Eventos)", 0.25, { textoRegex: "apresenta[çc][ãa]o oral|comunica[çc][ãa]o oral|\\boral\\b|palestra|palestrante|conferencista" }),
+    c("rgvd_divulg_prod", "g_prod", "1.2.1.10", "producoes", "Artigos de divulgação científica", 0.5, { tipoRegex: "divulga|jornal|m[íi]dia" }),
+    c("rgvd_divulg_edu", "g_prod", "1.2.1.10", "educacao_popularizacao", "Artigos de divulgação científica (Educação/C&T)", 0.5, { tipoRegex: "divulga|artigo" }),
+
+    // ----- 1.2.2 Atividades de Formação Durante a Graduação -----
+    c("rgvd_estagio", "g_grad", "1.2.2.1", "atuacao", "Estágios/Monitorias (por ano)", 1.5, { textoRegex: "est[áa]gi|monitor" }, "ano"),
+    c("rgvd_ic_at", "g_grad", "1.2.2.2", "atuacao", "Iniciação Científica com bolsa (por ano)", 2.0, { textoRegex: IC }, "ano"),
+    c("rgvd_ic_proj", "g_grad", "1.2.2.2", "projetos", "Iniciação Científica com bolsa em Projetos (por ano)", 2.0, { textoRegex: IC }, "ano"),
+    c("rgvd_curso_grad", "g_grad", "1.2.2.3", "formacao", "Cursos de 10 até 45 h (por curso)", 0.25, { tipoRegex: "curta|extens|complementar|curso", horasMin: 10, horasMax: 45 }),
+
+    // ----- 1.2.3 Formação Complementar -----
+    c("rgvd_esp", "g_comp", "1.2.3.2", "formacao", "Especialização (= ou > 360 h)", 10.0, { textoRegex: "especializa|lato sensu|\\bmba\\b|resid[êe]ncia", horasMin: 360 }),
+    c("rgvd_esp_sem_h", "g_comp", "1.2.3.2", "formacao", "Especialização (sem carga horária)", 10.0, { textoRegex: "especializa|lato sensu|\\bmba\\b|resid[êe]ncia" }),
+    c("rgvd_aperf", "g_comp", "1.2.3.3", "formacao", "Aperfeiçoamento (180 h)", 5.0, { textoRegex: "aperfei[çc]oamento" }),
+    c("rgvd_curso_comp", "g_comp", "1.2.3.1", "formacao", "Cursos de Formação (< 40 h)", 0.1, { tipoRegex: "curta|extens|complementar|curso", horasMax: 40 }),
+    c("rgvd_curso_prod", "g_comp", "1.2.3.1", "producoes", "Cursos de Formação (< 40 h — Produções)", 0.1, { tipoRegex: "^cursos?\\b|minicurso|curso de curta" }),
+
+    // ----- 1.2.4 Experiência Profissional -----
+    c("rgvd_ensino_at", "g_exp", "1.2.4.1", "atuacao", "Atividades de ensino (por ano)", 1.0, { textoRegex: "ensino|doc[êe]ncia|professor|disciplina|tutor|encargo" }, "ano"),
+    c("rgvd_ensino_proj", "g_exp", "1.2.4.1", "projetos", "Atividades de ensino em Projetos (por ano)", 1.0, { tipoRegex: "ensino" }, "ano"),
+    c("rgvd_pesq_at", "g_exp", "1.2.4.2", "atuacao", "Atividades de Pesquisa (por ano)", 1.0, { textoRegex: "pesquis" }, "ano"),
+    c("rgvd_pesq_proj", "g_exp", "1.2.4.2", "projetos", "Atividades de Pesquisa em Projetos (por ano)", 1.0, { tipoRegex: "pesquis" }, "ano"),
+    c("rgvd_curso_min", "g_exp", "1.2.4.3", "educacao_popularizacao", "Curso ministrado (> 40 h)", 0.25, { tipoRegex: "curso", horasMin: 40 }),
+    c("rgvd_prof", "g_exp", "1.2.4.4", "atuacao", "Exercício profissional comprovado (por ano)", 0.5, { fallback: true }, "ano"),
+  ];
+}
+
+/**
+ * Nota final entre candidatos (concursos e seleções), pela configuração `nota` do barema:
+ *  { modo: "faixa", min: 7, max: 10 } → maior pontuação = max, menor = min, os demais proporcionais.
+ * Todos empatados (ou um só candidato): nota máxima; se ninguém pontuou, a mínima. Devolve [] sem configuração.
+ */
+export function notasEntreCandidatos(totais, nota) {
+  if (!nota || nota.modo !== "faixa" || !totais.length) return [];
+  const lo = Number(nota.min ?? 7), hi = Number(nota.max ?? 10);
+  const mn = Math.min(...totais), mx = Math.max(...totais);
+  // todos empatados: nota máxima (ou a mínima, se ninguém pontuou)
+  if (mx - mn < 1e-9) return totais.map(() => (mx > 0 ? hi : lo));
+  return totais.map((t) => lo + ((hi - lo) * (t - mn)) / (mx - mn));
+}
+
 function ufscConcursoRules() {
   const c = (id, group, item, category, label, weight, cap, match, base) => ({
-    id, group, item, category, label: `${item} ${label}`, weight, cap, match, ...(base ? { base } : {}),
+    id, group, item, category, label, weight, cap, match, ...(base ? { base } : {}),
   });
   const NAO_CURSO = "curta|extens|aperfei|atualiza|complementar";
   const CONCLUIDA = { situacao: "^(?!.*andamento)" };
@@ -448,6 +588,29 @@ export const DEFAULT_BAREMAS = {
     groups: UFSC_SUBSTITUTO_GRUPOS,
     rules: ufscSubstitutoRules(),
   },
+  ppgrgv_mestrado: {
+    id: "ppgrgv_mestrado",
+    name: "PPGRGV/UFSC – Seleção de Mestrado (Curriculum vitae)",
+    descricao: "Tabela específica de pontuação de desempenho acadêmico e profissional (componente Curriculum vitae) dos candidatos ao Mestrado do Programa de Pós-Graduação em Recursos Genéticos Vegetais. Nota: maior pontuação = 10, menor = 7, demais proporcionais.",
+    yearFrom: "",
+    yearTo: "",
+    goal: 0, // classificatório
+    onlyWithProof: false,
+    nota: { modo: "faixa", min: 7, max: 10 },
+    rules: ppgrgvMestradoRules(),
+  },
+  ppgrgv_doutorado: {
+    id: "ppgrgv_doutorado",
+    name: "PPGRGV/UFSC – Seleção de Doutorado (Anexo 6: Curriculum vitae)",
+    descricao: "Anexo 6 do edital PPGRGV/UFSC (Doutorado) — componente Curriculum Vitae (90% do Grupo 1: Formação Acadêmica e Experiência Profissional). Na Banca Avaliadora, use o modelo 'PPGRGV Doutorado' para lançar notas individuais por membro nos 3 grupos (Formação/CV 33,3%, Projeto de Pesquisa 33,4% e Arguição 33,3%).",
+    yearFrom: "",
+    yearTo: "",
+    goal: 0, // classificatório
+    onlyWithProof: false,
+    nota: { modo: "faixa", min: 7, max: 10 },
+    groups: PPGRGV_DOUTORADO_GRUPOS,
+    rules: ppgrgvDoutoradoRules(),
+  },
   cnpq_pq: {
     id: "cnpq_pq",
     name: "Bolsa Produtividade CNPq (PQ — 5 anos)",
@@ -494,22 +657,59 @@ export const DEFAULT_BAREMAS = {
   },
 };
 
+/**
+ * Métricas da revista que o barema pode usar como filtro: [chave no registro, campo mínimo
+ * (≥), campo máximo (<), rótulo]. Os valores ficam em `rec.metricas` (preenchido pela banca ou
+ * pelo simulador a partir do CiteScore/Scopus e do fator de impacto informado).
+ */
+export const METRICAS_FILTRO = [
+  ["fi", "fiMin", "fiMax", "Fator de impacto (JCR)"],
+  ["percentil", "percentilMin", "percentilMax", "Percentil CiteScore (Scopus)"],
+  ["citescore", "citescoreMin", "citescoreMax", "CiteScore (Scopus)"],
+  ["sjr", "sjrMin", "sjrMax", "SJR"],
+];
+
+const numOuNull = (v) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+
+/** O item tem filtro por métrica da revista? */
+export const temFiltroMetrica = (m = {}) => METRICAS_FILTRO.some(([, a, b]) => numOuNull(m[a]) != null || numOuNull(m[b]) != null);
+
+/** null = sem filtro de métrica; true/false = o registro atende às faixas (sem o valor, não atende). */
+function metricasAtendem(rec, m) {
+  if (!temFiltroMetrica(m)) return null;
+  for (const [k, a, b] of METRICAS_FILTRO) {
+    const lo = numOuNull(m[a]);
+    const hi = numOuNull(m[b]);
+    if (lo == null && hi == null) continue;
+    const v = numOuNull(rec.metricas?.[k]);
+    if (v == null) return false;
+    if (lo != null && v < lo) return false;
+    if (hi != null && v >= hi) return false;
+  }
+  return true;
+}
+
 export function matchesRule(rec, rule) {
   const m = rule.match || {};
   if (m.fallback) return true;
   const qualis = String(rec.qualis || "").trim().toUpperCase();
   const tipo = String(rec.tipo || "").trim();
 
-  if (m.qualis && qualis !== String(m.qualis).trim().toUpperCase()) {
-    return false;
-  }
-  if (m.qualisRegex) {
+  let qualisOk = true;
+  if (m.qualis && qualis !== String(m.qualis).trim().toUpperCase()) qualisOk = false;
+  if (qualisOk && m.qualisRegex) {
     try {
-      if (!new RegExp(m.qualisRegex, "i").test(qualis)) return false;
+      if (!new RegExp(m.qualisRegex, "i").test(qualis)) qualisOk = false;
     } catch {
-      return false;
+      qualisOk = false;
     }
   }
+  // Qualis e métricas: por padrão os dois precisam valer; com combina "ou", basta um
+  // (ex.: "F.I. > 2,0 ou Qualis A1")
+  const metOk = metricasAtendem(rec, m);
+  if (m.combina === "ou" && (m.qualis || m.qualisRegex) && metOk != null) {
+    if (!qualisOk && !metOk) return false;
+  } else if (!qualisOk || metOk === false) return false;
   if (m.tipoNotRegex) {
     try {
       if (new RegExp(m.tipoNotRegex, "i").test(tipo)) return false;
@@ -547,6 +747,10 @@ export function matchesRule(rec, rule) {
   if (m.horasMin != null && m.horasMin !== "") {
     const h = Number(String(rec.horas ?? "").replace(",", ".")) || 0;
     if (h < Number(m.horasMin)) return false;
+  }
+  if (m.horasMax != null && m.horasMax !== "") {
+    const h = Number(String(rec.horas ?? "").replace(",", ".")) || 0;
+    if (h <= 0 || h > Number(m.horasMax)) return false;
   }
   if (m.autoresMax != null && m.autoresMax !== "") {
     const n = countAuthors(rec.autores);
@@ -607,9 +811,11 @@ export const isUserBarema = (id) => !DEFAULT_BAREMAS[id];
  *    teto próprio, opção "vale só o maior" e opção de ignorar o período; critérios com o mesmo
  *    código de item dividem o teto; base "ano" = peso × anos distintos cobertos no período.
  * `period` ({from, to}) filtra os registros pelo ano (exceto nos grupos com allYears).
+ * `revisoes` ({ "categoria:id": { pts, motivo } }): pontuação revisada pela banca para registros específicos
+ * (substitui a do barema no item; os tetos continuam valendo).
  * Devolve { barema, mode, goal, onlyWithProof, totalRaw, totalCapped, groups, items, byRule, rn114 }.
  */
-export function scoreRecords(barema, recordsByCat, { onlyWithProof = Boolean(barema.onlyWithProof), period = null } = {}) {
+export function scoreRecords(barema, recordsByCat, { onlyWithProof = Boolean(barema.onlyWithProof), period = null, revisoes = null } = {}) {
   const rn = barema.mode === "rn114";
   const grpDefs = !rn ? cloneGroups(barema.groups) : [];
   const grouped = grpDefs.length > 0;
@@ -627,7 +833,7 @@ export function scoreRecords(barema, recordsByCat, { onlyWithProof = Boolean(bar
   };
 
   const rulesByCat = {};
-  for (const rule of barema.rules) (rulesByCat[rule.category] ||= []).push(rule);
+  for (const rule of barema.rules) for (const c of categoriasDe(rule)) (rulesByCat[c] ||= []).push(rule);
   const novoAcum = (r) => ({ rule: r, items: [], raw: 0, pts: 0, years: new Set(), obras: new Map() });
   const byRule = new Map(barema.rules.map((r) => [r.id, novoAcum(r)]));
   // grupo que recebe as atividades anteriores ao período (cada critério ganha uma cópia nele)
@@ -684,6 +890,14 @@ export function scoreRecords(barema, recordsByCat, { onlyWithProof = Boolean(bar
           it.note = `não considerado: máximo de ${rule.porObra} por obra`;
           it.pts = pts = 0;
         }
+      }
+      // revisão da banca: valor definido manualmente para este registro (antes dos tetos)
+      const rev = revisoes?.[`${cat}:${rec.id}`];
+      if (rev && rev.pts != null && rev.pts !== "" && Number.isFinite(Number(rev.pts))) {
+        it.ptsBarema = it.pts;
+        it.pts = pts = Math.max(0, Number(rev.pts));
+        it.revisado = true;
+        it.motivo = rev.motivo || "";
       }
       b.items.push(it);
       b.raw += pts;

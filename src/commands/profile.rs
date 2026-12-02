@@ -118,6 +118,11 @@ pub fn select_save_path(
             "graphml",
         ),
         Some("svg") => ("Salvar imagem", "Imagem SVG (*.svg)", "svg"),
+        Some("zip") => (
+            "Salvar pacote de inscrição",
+            "Pacote do Lattes Manager (*.zip)",
+            "zip",
+        ),
         _ => ("Salvar comprovantes em PDF", "PDF (*.pdf)", "pdf"),
     };
     let picked = rfd::FileDialog::new()

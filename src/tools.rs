@@ -805,6 +805,7 @@ fn is_ignored_top_dir(name_lower: &str) -> bool {
             | "backups"
             | "perfil"
             | "baremas"
+            | "avaliacoes"
             | "system volume information"
             | "$recycle.bin"
     ) || name_lower.starts_with('.')

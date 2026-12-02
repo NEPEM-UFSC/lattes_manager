@@ -284,6 +284,7 @@ class App {
       onCreateWithData: (cat, data, cb) => this.openCreateRecordWithData(cat, data, cb),
       openRecord: (cat, id) => this.openRecordForEdit(cat, id),
       openReport: (pkg) => this.reportBuilder.open(pkg),
+      previewer: this.previewer,
       onChanged: async () => {
         await Promise.all([this.loadStats(), this.loadMappings()]);
         if (this.view === "home") this.homeView.show();
@@ -589,6 +590,8 @@ class App {
     const overlay = document.getElementById("drop-overlay");
     const ok = (paths) => (paths || []).filter((p) => /\.(pdf|png|jpe?g)$/i.test(p));
     let draggingValidFiles = false;
+    // Banca avaliadora (aba Candidatos): aceita os pacotes .zip dos candidatos
+    const zipDrop = () => (window._activeZipDrop?.isOpen?.() ? window._activeZipDrop : null);
 
     const findHoveredRowId = (pos) => {
       if (!pos || this.view !== "records" || this.recordModal.overlay.style.display === "flex") return null;
@@ -607,6 +610,12 @@ class App {
 
     try {
       await ev.listen("tauri://drag-enter", (e) => {
+        const zd = zipDrop();
+        if (zd) {
+          overlay.classList.remove("on");
+          zd.setDragOver(zd.accepts(e.payload?.paths));
+          return;
+        }
         const valid = ok(e.payload?.paths);
         draggingValidFiles = valid.length > 0;
         if (window._activeProofPicker?.isOpen?.()) {
@@ -624,6 +633,7 @@ class App {
       });
 
       await ev.listen("tauri://drag-over", (e) => {
+        if (zipDrop()) return;
         if (!draggingValidFiles) return;
         if (window._activeProofPicker?.isOpen?.()) {
           window._activeProofPicker.setDragOver(true);
@@ -641,6 +651,7 @@ class App {
 
       await ev.listen("tauri://drag-leave", () => {
         draggingValidFiles = false;
+        zipDrop()?.setDragOver(false);
         if (window._activeProofPicker?.isOpen?.()) {
           window._activeProofPicker.setDragOver(false);
           return;
@@ -654,6 +665,14 @@ class App {
         document.getElementById("file-dropzone")?.classList.remove("drag-over");
         overlay.classList.remove("on");
         this.tableView.setDropTarget(null);
+
+        const zd = zipDrop();
+        if (zd) {
+          draggingValidFiles = false;
+          zd.setDragOver(false);
+          zd.handleDroppedFiles(e.payload?.paths || []);
+          return;
+        }
 
         if (window._activeProofPicker?.isOpen?.()) {
           window._activeProofPicker.setDragOver(false);
