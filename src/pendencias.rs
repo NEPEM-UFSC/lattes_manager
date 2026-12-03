@@ -75,6 +75,15 @@ fn has_doi(r: &RecordDto) -> bool {
         .any(|s| crate::doi::parse_doi(s).is_some())
 }
 
+/// Link que comprova o registro sem arquivo: campo URL, ou DOI/endereço no identificador.
+fn tem_link(r: &RecordDto) -> bool {
+    filled(&r.url)
+        || r.identifier.as_deref().is_some_and(|i| {
+            let i = i.trim().to_lowercase();
+            i.starts_with("http") || crate::doi::parse_doi(&i).is_some_and(|_| !i.ends_with(".pdf"))
+        })
+}
+
 /// Pendências de um registro. `root` é a pasta do currículo, para conferir os arquivos no disco.
 fn of_record(cat: &str, r: &RecordDto, root: &Path) -> Vec<(Kind, Option<String>)> {
     let mut out = Vec::new();
@@ -91,7 +100,8 @@ fn of_record(cat: &str, r: &RecordDto, root: &Path) -> Vec<(Kind, Option<String>
             paths.push(p);
         }
     }
-    if paths.is_empty() {
+    // o link (URL, DOI) também comprova o registro
+    if paths.is_empty() && !tem_link(r) {
         out.push((Kind::SemComprovante, None));
     }
     for p in paths {
@@ -197,6 +207,8 @@ mod tests {
             INSERT INTO producoes (id, tipo, titulo) VALUES (4, 'Livros', 'Livro D');
             -- 5: banca sem título, sem ano e sem comprovante
             INSERT INTO bancas (id) VALUES (5);
+            -- 7: banca sem arquivo, mas com link: o link é o comprovante
+            INSERT INTO bancas (id, ano, titulo, url) VALUES (7, 2024, 'Banca com link', 'https://exemplo.org/ata');
             -- 6: dados gerais sem ano não é pendência de ano
             INSERT INTO dadosgerais (id, tipo, descricao, path)
               VALUES (6, 'RG', 'Identidade', '5_producoes\artigos\001_ok.pdf');
@@ -205,7 +217,7 @@ mod tests {
         .unwrap();
 
         let rel = scan(&conn, root).unwrap();
-        assert_eq!(rel.total_registros, 6);
+        assert_eq!(rel.total_registros, 7);
         assert!(kinds(&rel, "producoes", 1).is_empty());
         assert_eq!(
             kinds(&rel, "producoes", 2),
@@ -221,6 +233,10 @@ mod tests {
             vec![Kind::SemComprovante, Kind::SemAno, Kind::SemTitulo]
         );
         assert!(kinds(&rel, "dadosgerais", 6).is_empty());
+        assert!(
+            kinds(&rel, "bancas", 7).is_empty(),
+            "o link comprova o registro"
+        );
         assert_eq!(rel.registros_com_pendencia, 4);
 
         let missing = rel

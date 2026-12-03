@@ -136,6 +136,7 @@ class App {
       onBulkDelete: (recs) => this.openBatchDeleteConfirm(recs),
       onBulkUnlink: (recs) => this.bulkUnlinkProofs(recs),
       onBulkFetchPdfs: (recs) => this.batchFetchPdfs(recs),
+      onBulkAutores: (recs) => this.extrairAutoresEmLote(recs),
       onFileDropOnRow: (rec, filePath) => this.attachDroppedFileToRecord(rec, filePath),
     });
 
@@ -1607,6 +1608,18 @@ class App {
         btn.textContent = "Aplicar Alterações";
       }
     }
+  }
+
+  /** Lê os autores nos comprovantes das produções selecionadas e abre a revisão. */
+  async extrairAutoresEmLote(records) {
+    if (this.currentCategory !== "producoes" || !records?.length) return;
+    const { abrirExtratorAutores } = await import("./components/autoresExtractor.js");
+    abrirExtratorAutores({
+      records,
+      onSaved: async () => {
+        await this.loadRecords();
+      },
+    });
   }
 
   async batchFetchPdfs(records) {

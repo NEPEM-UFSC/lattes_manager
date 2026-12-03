@@ -102,14 +102,15 @@ pub fn keys(conn: &Connection) -> Vec<String> {
 
 /// Contagem `(total, com_comprovante)` por chave de categoria personalizada.
 pub fn counts_with_files(conn: &Connection) -> std::collections::HashMap<String, (i64, i64)> {
-    let Ok(mut st) = conn.prepare(
-        "SELECT c.key,
-                COUNT(r.id),
-                COUNT(CASE WHEN r.path IS NOT NULL AND TRIM(r.path) <> '' THEN 1 END)
+    // com comprovante: arquivo anexado ou link (URL/DOI)
+    let sql = format!(
+        "SELECT c.key, COUNT(r.id), COUNT(CASE WHEN r.id IS NOT NULL AND {} THEN 1 END)
          FROM custom_categories c
          LEFT JOIN custom_records r ON r.category = c.key
          GROUP BY c.key",
-    ) else {
+        crate::db::queries::sql_tem_comprovante("r.")
+    );
+    let Ok(mut st) = conn.prepare(&sql) else {
         return std::collections::HashMap::new();
     };
     let Ok(rows) = st.query_map([], |r| {

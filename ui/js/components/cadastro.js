@@ -108,7 +108,7 @@ export class Cadastro {
                 <small class="form-hint cad-hint"></small>
               </div>
             </div>
-            <p class="cad-privacy">🔒 Enviamos seu nome, e-mail, cidade, a versão do app e o sistema (Windows/macOS/Linux) ao servidor do projeto (NEPEM/UFSC), a cada abertura, só para saber quem usa o app e em qual versão. Nada do seu currículo nem dos comprovantes é enviado, e os dados não são compartilhados. Para corrigir, use Sobre › Meu cadastro; para pedir a exclusão, escreva ao desenvolvedor (contatos em Sobre).</p>
+            <p class="cad-privacy">🔒 Enviamos seu nome, e-mail, cidade, a versão do app e o sistema (Windows/macOS/Linux) ao servidor do projeto (NEPEM/UFSC), a cada abertura, só para saber quem usa o app e em qual versão. Nada do seu currículo nem dos comprovantes é enviado, e os dados não são compartilhados (só totais anônimos, sem nomes, aparecem em Sobre › Usuários). Para corrigir, use Sobre › Meu cadastro; para pedir a exclusão, escreva ao desenvolvedor (contatos em Sobre).</p>
             <div class="cad-error" hidden></div>
           </div>
           <footer class="modal-footer">

@@ -1,6 +1,6 @@
 // Barra de filtros compacta e retrátil + dicas de busca entre categorias.
 
-import { escapeHtml, tipoColor } from "../utils.js";
+import { escapeHtml, temComprovante, tipoColor } from "../utils.js";
 import { PALETTE } from "./charts.js";
 
 const COLLAPSE_STORAGE_KEY = "lattes_filters_collapsed_v2";
@@ -102,7 +102,8 @@ export class FilterBar {
     this.render();
   }
 
-  hasFile = (r) => Boolean(r.path && String(r.path).trim());
+  // comprovante = arquivo anexado ou link (URL/DOI): o link também comprova o registro
+  hasFile = (r) => temComprovante(r);
   /** Link do registro: URL preenchida ou DOI no identificador (que também guarda nome de arquivo). */
   hasLink = (r) => Boolean(String(r.url || "").trim()) || /^10\.\d{4,9}\//.test(String(r.identifier || "").trim());
 

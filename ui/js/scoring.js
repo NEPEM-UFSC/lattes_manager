@@ -1,7 +1,7 @@
 // Barema de pontuação (Progressão / Promoção / PQ / Concursos): modelos padrão, regras e cálculo.
 // Usado pelo Simulador de Pontuação e pelo gerador de comprovantes (seção "Pontuação" do PDF).
 
-import { CATEGORY_SCHEMAS, horasAtuacao, semestresRegistro } from "./utils.js";
+import { CATEGORY_SCHEMAS, horasAtuacao, semestresRegistro, temComprovante } from "./utils.js";
 
 export const CUR_YEAR = new Date().getFullYear();
 
@@ -775,8 +775,9 @@ function countAuthors(a) {
   return t.split(";").map((x) => x.trim()).filter(Boolean).length;
 }
 
+/** Comprovante: arquivo anexado ou link (URL, DOI). */
 export function recordHasProof(r) {
-  return Boolean((r.path && String(r.path).trim()) || (Array.isArray(r.attachments) && r.attachments.length > 0));
+  return temComprovante(r);
 }
 
 /**
@@ -801,6 +802,100 @@ export function resolveBaremas(saved) {
 /** O barema é um dos criados pelo usuário (e não um modelo padrão)? */
 export const isUserBarema = (id) => !DEFAULT_BAREMAS[id];
 
+/** Chave canônica de um item do barema (unifica critérios que compartilham o mesmo código `item`). */
+export const itemKeyOf = (r) => (r?.item ? `item:${String(r.item).trim()}` : `id:${r?.id}`);
+
+/**
+ * Estrutura canônica do edital (seções/grupos e itens unificados na ordem do barema),
+ * sem agrupar por classes do Lattes.
+ */
+export function itensUnificadosDoBarema(barema) {
+  if (!barema) return [];
+  const rn = barema.mode === "rn114";
+  const grpDefs = !rn ? cloneGroups(barema.groups) : [];
+  const cmpItem = (a, b) => String(a || "").localeCompare(String(b || ""), "pt-BR", { numeric: true, sensitivity: "base" });
+
+  const unificarRegras = (rules) => {
+    const map = new Map();
+    for (const r of rules) {
+      const k = itemKeyOf(r);
+      const existing = map.get(k);
+      if (!existing) {
+        map.set(k, {
+          key: k,
+          item: r.item ? String(r.item).trim() : "",
+          label: labelSemCodigo(r.label, r.item),
+          rawLabel: r.label,
+          weight: Number(r.weight || 0),
+          base: r.base || "item",
+          cap: r.cap != null && r.cap !== "" ? Number(r.cap) : null,
+          group: r.group || null,
+          rules: [r],
+          categories: [...categoriasDe(r)],
+        });
+      } else {
+        existing.rules.push(r);
+        for (const c of categoriasDe(r)) {
+          if (!existing.categories.includes(c)) existing.categories.push(c);
+        }
+        if (existing.cap == null && r.cap != null && r.cap !== "") existing.cap = Number(r.cap);
+      }
+    }
+    const arr = [...map.values()];
+    if (arr.some((x) => x.item)) {
+      arr.sort((a, b) => {
+        if (a.item && b.item) return cmpItem(a.item, b.item);
+        if (a.item || b.item) return a.item ? -1 : 1;
+        return 0;
+      });
+    }
+    return arr;
+  };
+
+  if (rn) {
+    return ["ensino", "pesquisa"]
+      .map((k) => ({
+        id: k,
+        name: RN114_TABELAS[k].name,
+        color: RN114_TABELAS[k].color,
+        cap: null,
+        pick: "sum",
+        items: unificarRegras(barema.rules.filter((r) => (r.table === "ensino" ? "ensino" : "pesquisa") === k)),
+      }))
+      .filter((s) => s.items.length);
+  }
+  if (grpDefs.length) {
+    const out = grpDefs
+      .map((g, idx) => ({
+        id: g.id,
+        name: g.name,
+        color: GROUP_COLORS[idx % GROUP_COLORS.length],
+        cap: g.cap,
+        pick: g.pick || "sum",
+        allYears: Boolean(g.allYears),
+        before: Boolean(g.before),
+        items: unificarRegras(barema.rules.filter((r) => r.group === g.id)),
+      }))
+      .filter((s) => s.items.length);
+    const ids = new Set(grpDefs.map((g) => g.id));
+    const outros = unificarRegras(barema.rules.filter((r) => !ids.has(r.group)));
+    if (outros.length) {
+      out.push({ id: "__outros", name: "Outros", color: "#64748b", cap: null, pick: "sum", items: outros });
+    }
+    return out;
+  }
+  return [
+    {
+      id: "__barema",
+      name: "Itens do barema",
+      color: GROUP_COLORS[0],
+      cap: null,
+      pick: "sum",
+      items: unificarRegras(barema.rules || []),
+    },
+  ];
+}
+
 /**
  * Pontua os registros pelo barema: cada registro conta no primeiro critério da sua categoria que
  * atender e gera FM × base (item ou horas).
@@ -815,7 +910,7 @@ export const isUserBarema = (id) => !DEFAULT_BAREMAS[id];
  * (substitui a do barema no item; os tetos continuam valendo).
  * Devolve { barema, mode, goal, onlyWithProof, totalRaw, totalCapped, groups, items, byRule, rn114 }.
  */
-export function scoreRecords(barema, recordsByCat, { onlyWithProof = Boolean(barema.onlyWithProof), period = null, revisoes = null } = {}) {
+export function scoreRecords(barema, recordsByCat, { onlyWithProof = Boolean(barema.onlyWithProof), period = null, revisoes = null, alocacoes = null, modoAlocacao = "auto" } = {}) {
   const rn = barema.mode === "rn114";
   const grpDefs = !rn ? cloneGroups(barema.groups) : [];
   const grouped = grpDefs.length > 0;
@@ -833,9 +928,25 @@ export function scoreRecords(barema, recordsByCat, { onlyWithProof = Boolean(bar
   };
 
   const rulesByCat = {};
-  for (const rule of barema.rules) for (const c of categoriasDe(rule)) (rulesByCat[c] ||= []).push(rule);
+  const rulesByItemKey = new Map();
+  for (const rule of barema.rules) {
+    for (const c of categoriasDe(rule)) (rulesByCat[c] ||= []).push(rule);
+    const ik = itemKeyOf(rule);
+    if (!rulesByItemKey.has(ik)) rulesByItemKey.set(ik, []);
+    rulesByItemKey.get(ik).push(rule);
+  }
   const novoAcum = (r) => ({ rule: r, items: [], raw: 0, pts: 0, years: new Set(), obras: new Map() });
   const byRule = new Map(barema.rules.map((r) => [r.id, novoAcum(r)]));
+  const yearsByItemKey = new Map();
+  const findRuleForItemKey = (ik, cat, rec) => {
+    const cand = rulesByItemKey.get(ik) || [];
+    return (
+      cand.find((r) => categoriasDe(r).includes(cat) && matchesRule(rec, r)) ||
+      cand.find((r) => categoriasDe(r).includes(cat)) ||
+      cand[0] ||
+      null
+    );
+  };
   // grupo que recebe as atividades anteriores ao período (cada critério ganha uma cópia nele)
   const grupoAntes = grouped && per?.from != null ? grpDefs.find((g) => g.before) : null;
   const antesDoPeriodo = (rec, cat) => {
@@ -854,12 +965,27 @@ export function scoreRecords(barema, recordsByCat, { onlyWithProof = Boolean(bar
   const items = [];
   for (const [cat, rows] of Object.entries(recordsByCat || {})) {
     const catRules = rulesByCat[cat];
-    if (!catRules) continue;
-    // base "× anos": em ordem cronológica, cada ano conta uma vez por critério
+    if (!catRules && modoAlocacao !== "alocado" && !alocacoes && !revisoes) continue;
+    // base "× anos": em ordem cronológica, cada ano conta uma vez por critério/item
     const ordered = [...(rows || [])].sort((a, b) => (Number(a.ano) || 0) - (Number(b.ano) || 0));
     for (const rec of ordered) {
       if (onlyWithProof && !recordHasProof(rec)) continue;
-      const match = catRules.find((r) => matchesRule(rec, r));
+      const chaveRec = `${cat}:${rec.id}`;
+      const rev = revisoes?.[chaveRec];
+      const temAloc = Boolean(alocacoes && Object.prototype.hasOwnProperty.call(alocacoes, chaveRec));
+      let match = null;
+      if (rev?.itemKey) {
+        match = findRuleForItemKey(rev.itemKey, cat, rec);
+      } else if (modoAlocacao === "alocado") {
+        const ik = alocacoes?.[chaveRec];
+        if (!ik) continue;
+        match = findRuleForItemKey(ik, cat, rec);
+      } else if (temAloc) {
+        const ik = alocacoes[chaveRec];
+        match = ik ? findRuleForItemKey(ik, cat, rec) : null;
+      } else {
+        match = catRules?.find((r) => matchesRule(rec, r)) || null;
+      }
       if (!match) continue;
       let rule = match;
       let allYears = grouped && grpById.get(rule.group)?.allYears;
@@ -873,14 +999,20 @@ export function scoreRecords(barema, recordsByCat, { onlyWithProof = Boolean(bar
       let pts;
       let anos = null;
       if ((rule.base || "item") === "ano") {
-        const novos = yearsOf(rec, allYears ? null : per, cat).filter((y) => !b.years.has(y));
-        novos.forEach((y) => b.years.add(y));
+        const ik = itemKeyOf(rule);
+        if (!yearsByItemKey.has(ik)) yearsByItemKey.set(ik, new Set());
+        const yset = yearsByItemKey.get(ik);
+        const novos = yearsOf(rec, allYears ? null : per, cat).filter((y) => !yset.has(y));
+        novos.forEach((y) => {
+          yset.add(y);
+          b.years.add(y);
+        });
         anos = novos.length;
         pts = Number(rule.weight || 0) * anos;
       } else {
         pts = unitsOf(rec, rule, cat, allYears ? null : per);
       }
-      const it = { category: cat, id: rec.id, ruleId: rule.id, ruleLabel: rule.label, pts, titulo: rec.titulo || rec.descricao || rec.disciplina || "", ano: rec.ano, rec, ...(anos != null ? { anos } : {}) };
+      const it = { category: cat, id: rec.id, ruleId: rule.id, ruleLabel: rule.label, itemKey: itemKeyOf(rule), pts, titulo: rec.titulo || rec.descricao || rec.disciplina || "", ano: rec.ano, rec, ...(anos != null ? { anos } : {}) };
       // no máximo N por obra (ex.: 2 capítulos por livro); sem o título da obra, não há como limitar
       const obra = rule.porObra ? String(rec.journal || "").trim().toLowerCase().replace(/\s+/g, " ") : "";
       if (obra && obra !== "none") {
@@ -892,11 +1024,13 @@ export function scoreRecords(barema, recordsByCat, { onlyWithProof = Boolean(bar
         }
       }
       // revisão da banca: valor definido manualmente para este registro (antes dos tetos)
-      const rev = revisoes?.[`${cat}:${rec.id}`];
       if (rev && rev.pts != null && rev.pts !== "" && Number.isFinite(Number(rev.pts))) {
         it.ptsBarema = it.pts;
         it.pts = pts = Math.max(0, Number(rev.pts));
         it.revisado = true;
+        it.motivo = rev.motivo || "";
+      } else if (rev?.itemKey) {
+        it.reclassificado = true;
         it.motivo = rev.motivo || "";
       }
       b.items.push(it);
@@ -1025,23 +1159,25 @@ export function scoreRecords(barema, recordsByCat, { onlyWithProof = Boolean(bar
       groups.push(g);
     }
   } else {
-    const byCat = new Map();
+    // Tabela plana sem grupos: agrupa em uma única seção na ordem dos itens do edital (sem dividir por classes do Lattes)
+    const g = { cat: "__barema", name: "Itens do barema", color: GROUP_COLORS[0], qtd: 0, raw: 0, pts: 0, rules: [] };
     for (const b of byRule.values()) {
       if (!b.items.length) continue;
       totalRaw += b.raw;
       totalCapped += b.pts;
-      if (!byCat.has(b.rule.category)) {
-        const s = CATEGORY_SCHEMAS[b.rule.category];
-        const g = { cat: b.rule.category, name: s?.group || s?.name || b.rule.category, qtd: 0, raw: 0, pts: 0, rules: [] };
-        byCat.set(b.rule.category, g);
-        groups.push(g);
-      }
-      const g = byCat.get(b.rule.category);
       g.qtd += b.items.length;
       g.raw += b.raw;
       g.pts += b.pts;
       g.rules.push(ruleRow(b));
     }
+    if (g.rules.some((r) => r.item)) {
+      g.rules.sort((a, b) => {
+        if (a.item && b.item) return String(a.item).localeCompare(String(b.item), "pt-BR", { numeric: true, sensitivity: "base" });
+        if (a.item || b.item) return a.item ? -1 : 1;
+        return 0;
+      });
+    }
+    if (g.rules.length) groups.push(g);
   }
   return {
     barema: barema.name,

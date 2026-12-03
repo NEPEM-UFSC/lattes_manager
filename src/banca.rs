@@ -9,14 +9,17 @@
 use crate::backup::{safe_rel, Manifest, DB_ENTRY, MANIFEST};
 use crate::db::models::RecordDto;
 use rusqlite::Connection;
-use serde::Serialize;
-use std::collections::HashMap;
-use std::io::Read;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 pub const DIR: &str = "avaliacoes";
 /// PDF do currículo (com os comprovantes) dentro do pacote de inscrição.
 pub const PDF_ENTRY: &str = "curriculo.pdf";
+/// Manifesto opcional com o barema e as alocações de itens feitas pelo candidato.
+pub const INSCRICAO_META_ENTRY: &str = "inscricao_barema.json";
 
 /// Acrescenta o PDF do currículo a um pacote já gravado.
 pub fn anexar_pdf(zip_path: &Path, pdf: &Path) -> Result<(), String> {
@@ -40,6 +43,172 @@ pub fn anexar_pdf(zip_path: &Path, pdf: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Acrescenta o JSON de alocação do barema (`inscricao_barema.json`) a um pacote já gravado.
+pub fn anexar_meta(zip_path: &Path, json_str: &str) -> Result<(), String> {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(zip_path)
+        .map_err(|e| format!("Não foi possível reabrir o pacote: {}", e))?;
+    let mut zw = zip::ZipWriter::new_append(f).map_err(|e| e.to_string())?;
+    zw.start_file(
+        INSCRICAO_META_ENTRY,
+        SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated),
+    )
+    .map_err(|e| e.to_string())?;
+    zw.write_all(json_str.as_bytes()).map_err(|e| e.to_string())?;
+    zw.finish().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Selo de integridade do pacote: o SHA-256 de cada entrada e o código da inscrição.
+pub const SELO_ENTRY: &str = "inscricao_hashes.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Selo {
+    versao: u32,
+    /// entrada do zip → SHA-256 do conteúdo
+    arquivos: BTreeMap<String, String>,
+    codigo: String,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+/// Código da inscrição: SHA-256 da lista "entrada:hash" (ordenada), uma por linha.
+fn codigo_de(arquivos: &BTreeMap<String, String>) -> String {
+    let mut h = Sha256::new();
+    for (nome, sha) in arquivos {
+        h.update(nome.as_bytes());
+        h.update(b":");
+        h.update(sha.as_bytes());
+        h.update(b"\n");
+    }
+    hex(&h.finalize())
+}
+
+/// Escritor que calcula o SHA-256 do que passa por ele.
+struct HashWriter<W: Write> {
+    inner: W,
+    h: Sha256,
+}
+
+impl<W: Write> HashWriter<W> {
+    fn new(inner: W) -> Self {
+        Self { inner, h: Sha256::new() }
+    }
+    fn hex(self) -> String {
+        hex(&self.h.finalize())
+    }
+}
+
+impl<W: Write> Write for HashWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.h.update(&buf[..n]);
+        Ok(n)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+fn nome_entrada(e: &zip::read::ZipFile<'_, std::fs::File>) -> Result<String, String> {
+    Ok(e.name().map_err(|e| e.to_string())?.replace('\\', "/"))
+}
+
+/// Sela o pacote já completo (banco, comprovantes, PDF e alocação): grava `inscricao_hashes.json`
+/// com o hash de cada entrada e devolve o código da inscrição, que o candidato informa ao programa.
+pub fn selar(zip_path: &Path) -> Result<String, String> {
+    use zip::write::SimpleFileOptions;
+    let mut arquivos = BTreeMap::new();
+    {
+        let f = std::fs::File::open(zip_path).map_err(|e| e.to_string())?;
+        let mut zip = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
+        for i in 0..zip.len() {
+            let mut e = zip.by_index(i).map_err(|e| e.to_string())?;
+            if e.is_dir() {
+                continue;
+            }
+            let nome = nome_entrada(&e)?;
+            if nome == SELO_ENTRY {
+                return Err("O pacote já está selado.".into());
+            }
+            let mut hw = HashWriter::new(std::io::sink());
+            std::io::copy(&mut e, &mut hw).map_err(|e| format!("{}: {}", nome, e))?;
+            arquivos.insert(nome, hw.hex());
+        }
+    }
+    let codigo = codigo_de(&arquivos);
+    let selo = Selo { versao: 1, arquivos, codigo: codigo.clone() };
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(zip_path)
+        .map_err(|e| format!("Não foi possível reabrir o pacote: {}", e))?;
+    let mut zw = zip::ZipWriter::new_append(f).map_err(|e| e.to_string())?;
+    zw.start_file(
+        SELO_ENTRY,
+        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
+    )
+    .map_err(|e| e.to_string())?;
+    zw.write_all(
+        serde_json::to_string_pretty(&selo)
+            .map_err(|e| e.to_string())?
+            .as_bytes(),
+    )
+    .map_err(|e| e.to_string())?;
+    zw.finish().map_err(|e| e.to_string())?;
+    Ok(codigo)
+}
+
+/// Confere as entradas do pacote com o selo: (código, "ok" | "alterado" | "sem_selo", alterados).
+fn conferir_selo(
+    selo: Option<&Selo>,
+    hashes: &BTreeMap<String, String>,
+) -> (Option<String>, String, Vec<String>) {
+    let Some(s) = selo else {
+        return (None, "sem_selo".into(), Vec::new());
+    };
+    let mut alterados: Vec<String> = Vec::new();
+    if codigo_de(&s.arquivos) != s.codigo {
+        alterados.push(SELO_ENTRY.to_string());
+    }
+    for (nome, sha) in hashes {
+        match s.arquivos.get(nome) {
+            Some(x) if x == sha => {}
+            Some(_) => alterados.push(nome.clone()),
+            None => alterados.push(format!("{} (acrescentado)", nome)),
+        }
+    }
+    for nome in s.arquivos.keys() {
+        if !hashes.contains_key(nome) {
+            alterados.push(format!("{} (removido)", nome));
+        }
+    }
+    let estado = if alterados.is_empty() { "ok" } else { "alterado" };
+    (Some(s.codigo.clone()), estado.into(), alterados)
+}
+
+/// Lê o manifesto `inscricao_barema.json` da pasta do candidato, se existir.
+pub fn ler_alocacao(
+    root: &Path,
+    processo: &str,
+    cand: &str,
+) -> Result<Option<serde_json::Value>, String> {
+    let p = pasta_candidato(root, processo, cand)?.join(INSCRICAO_META_ENTRY);
+    if !p.is_file() {
+        return Ok(None);
+    }
+    let raw = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
+    let val = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    Ok(Some(val))
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct CandidatoImportado {
     pub id: String,
@@ -54,6 +223,12 @@ pub struct CandidatoImportado {
     pub criado: String,
     /// PDF do currículo (relativo à pasta de dados), se veio no pacote
     pub pdf: Option<String>,
+    /// código da inscrição gravado no selo do pacote
+    pub codigo: Option<String>,
+    /// "ok" (conteúdo confere com o selo), "alterado" ou "sem_selo" (pacote antigo)
+    pub integridade: String,
+    /// entradas que não conferem com o selo
+    pub alterados: Vec<String>,
 }
 
 /// Identificadores de processo e candidato: só letras, números, "-" e "_" (viram nomes de pasta).
@@ -129,30 +304,46 @@ pub fn importar(
         m.read_to_string(&mut s).ok()?;
         serde_json::from_str(&s).ok()
     });
+    let selo: Option<Selo> = zip.by_name(SELO_ENTRY).ok().and_then(|mut m| {
+        let mut s = String::new();
+        m.read_to_string(&mut s).ok()?;
+        serde_json::from_str(&s).ok()
+    });
 
-    let id = uuid::Uuid::new_v4().simple().to_string()[..10].to_string();
+    let id =uuid::Uuid::new_v4().simple().to_string()[..10].to_string();
     let dest = pasta_candidato(root, processo, &id)?;
     std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
     let res = (|| -> Result<CandidatoImportado, String> {
         let mut arquivos = 0;
+        // hash de cada entrada, para conferir com o selo
+        let mut hashes = BTreeMap::new();
         for i in 0..zip.len() {
             let mut e = zip.by_index(i).map_err(|e| e.to_string())?;
             if e.is_dir() {
                 continue;
             }
-            let name = e.name().map_err(|e| e.to_string())?.replace('\\', "/");
-            if name == MANIFEST {
+            let name = nome_entrada(&e)?;
+            if name == SELO_ENTRY {
                 continue;
             }
-            let Some(rel) = safe_rel(&name) else { continue };
+            let rel = if name == MANIFEST { None } else { safe_rel(&name) };
+            let Some(rel) = rel else {
+                // não extraído (manifesto ou caminho recusado), mas entra na conferência
+                let mut hw = HashWriter::new(std::io::sink());
+                std::io::copy(&mut e, &mut hw).map_err(|e| format!("{}: {}", name, e))?;
+                hashes.insert(name, hw.hex());
+                continue;
+            };
             let out = dest.join(&rel);
             if let Some(d) = out.parent() {
                 std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
             }
-            let mut w =
+            let w =
                 std::fs::File::create(&out).map_err(|e| format!("{}: {}", out.display(), e))?;
-            std::io::copy(&mut e, &mut w).map_err(|e| format!("{}: {}", name, e))?;
-            if name != DB_ENTRY && name != PDF_ENTRY {
+            let mut hw = HashWriter::new(w);
+            std::io::copy(&mut e, &mut hw).map_err(|e| format!("{}: {}", name, e))?;
+            hashes.insert(name.clone(), hw.hex());
+            if name != DB_ENTRY && name != PDF_ENTRY && name != INSCRICAO_META_ENTRY {
                 arquivos += 1;
             }
         }
@@ -172,7 +363,11 @@ pub fn importar(
                     .filter(|s| !s.trim().is_empty())
             })
             .unwrap_or_else(|| stem.replace(['_', '-'], " "));
+        let (codigo, integridade, alterados) = conferir_selo(selo.as_ref(), &hashes);
         Ok(CandidatoImportado {
+            codigo,
+            integridade,
+            alterados,
             id: id.clone(),
             nome,
             arquivo: zip_path
@@ -386,6 +581,8 @@ mod tests {
             b"%PDF-1.7 dossie"
         );
         assert_eq!(c.registros, 1);
+        assert_eq!(c.integridade, "sem_selo");
+        assert!(c.codigo.is_none());
         assert!(banca_root
             .join(DIR)
             .join("proc1")
@@ -413,5 +610,36 @@ mod tests {
         assert!(remover(&banca_root, "proc1", Some("../x")).is_err());
         remover(&banca_root, "proc1", Some(&c.id)).unwrap();
         assert!(!banca_root.join(DIR).join("proc1").join(&c.id).exists());
+
+        // selo: pacote íntegro confere; selar de novo é recusado
+        let codigo = selar(&pacote).unwrap();
+        assert_eq!(codigo.len(), 64);
+        assert!(selar(&pacote).is_err());
+        let c2 = importar(&banca_root, "proc1", &pacote).unwrap();
+        assert_eq!(c2.integridade, "ok", "{:?}", c2.alterados);
+        assert_eq!(c2.codigo.as_deref(), Some(codigo.as_str()));
+
+        // adulterado: o PDF do currículo trocado depois do selo
+        let adult = tmp.path().join("adulterado.zip");
+        {
+            let mut src = zip::ZipArchive::new(std::fs::File::open(&pacote).unwrap()).unwrap();
+            let mut z = zip::ZipWriter::new(std::fs::File::create(&adult).unwrap());
+            for i in 0..src.len() {
+                let mut e = src.by_index(i).unwrap();
+                let nome = e.name().unwrap().to_string();
+                let mut buf = Vec::new();
+                e.read_to_end(&mut buf).unwrap();
+                if nome == PDF_ENTRY {
+                    buf = b"%PDF-1.7 outro".to_vec();
+                }
+                z.start_file(nome, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                z.write_all(&buf).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let c3 = importar(&banca_root, "proc1", &adult).unwrap();
+        assert_eq!(c3.integridade, "alterado");
+        assert_eq!(c3.alterados, vec![PDF_ENTRY.to_string()]);
     }
 }

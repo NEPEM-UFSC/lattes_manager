@@ -66,6 +66,7 @@ export class TableView {
     onBulkDelete = null,
     onBulkUnlink = null,
     onBulkFetchPdfs = null,
+    onBulkAutores = null,
     onFileDropOnRow = null,
   }) {
     this.onEdit = onEdit;
@@ -82,6 +83,7 @@ export class TableView {
     this.onBulkDelete = onBulkDelete;
     this.onBulkUnlink = onBulkUnlink;
     this.onBulkFetchPdfs = onBulkFetchPdfs;
+    this.onBulkAutores = onBulkAutores;
     this.onFileDropOnRow = onFileDropOnRow;
 
     this.busy = new Set();
@@ -138,7 +140,7 @@ export class TableView {
     this.tbody.addEventListener("click", (e) => this.handleRowClick(e));
     // duplo clique na linha abre a edição
     this.tbody.addEventListener("dblclick", (e) => {
-      if (e.target.closest("button, input, label, .col-select")) return;
+      if (e.target.closest("a, button, input, label, .col-select")) return;
       const tr = e.target.closest("tr[data-id]");
       const rec = tr && this.records.find((r) => String(r.id) === tr.dataset.id);
       if (rec && this.onEdit) this.onEdit(rec);
@@ -209,6 +211,8 @@ export class TableView {
         this.onBulkUnlink?.(selected.filter(hasProof));
       } else if (action === "fetchpdfs" && selected.length) {
         this.onBulkFetchPdfs?.(selected);
+      } else if (action === "autores" && selected.length) {
+        this.onBulkAutores?.(selected.filter((r) => hasProof(r) || DOI_RE.test(String(r.identifier || "").trim())));
       }
     });
 
@@ -353,6 +357,7 @@ export class TableView {
       : 0;
 
     const withProofCount = selected.filter(hasProof).length;
+    const autoresCount = isProd ? selected.filter((r) => hasProof(r) || DOI_RE.test(String(r.identifier || "").trim())).length : 0;
 
     bar.classList.remove("hidden");
     bar.innerHTML = `
@@ -372,6 +377,11 @@ export class TableView {
         ${
           doiMissingCount > 0
             ? `<button type="button" class="btn btn-secondary btn-sm" data-bulk-action="fetchpdfs" ${this.bulkBusy ? "disabled" : ""}>⚡ Buscar PDFs por DOI (${doiMissingCount})</button>`
+            : ""
+        }
+        ${
+          autoresCount > 0 && this.onBulkAutores
+            ? `<button type="button" class="btn btn-secondary btn-sm" data-bulk-action="autores" ${this.bulkBusy ? "disabled" : ""} title="Lê os autores nos comprovantes (ou na Crossref, pelo DOI) e mostra para revisão antes de gravar">👥 Extrair autores (${autoresCount})</button>`
             : ""
         }
         <button type="button" class="btn btn-danger btn-sm" data-bulk-action="delete" ${this.bulkBusy ? "disabled" : ""}>🗑 Excluir selecionados</button>

@@ -95,6 +95,8 @@ export function getCategoryEmoji(nameOrKey) {
  *  - qr: adiciona no fim uma seção com QR codes dos itens que têm link (`item.url`); qrCols: colunas da grade
  *  - design: id do tema (ver themes.js; padrão "moderno")
  *  - sample: prévia do design (itens sem comprovante aparecem com página fictícia)
+ *  - curriculo: só o currículo, sem comprovantes (sem selos "sem comprovante", textos de capa e
+ *    sumário de currículo e itens com mais linhas); usado pela ferramenta "Formatar currículo (RTF)"
  *  - version, onProgress({ done, total, label })
  * @returns {Promise<{ bytes: Uint8Array, pages: number, attached: number, failed: string[] }>}
  */
@@ -106,6 +108,8 @@ export async function buildReport(cfg) {
 
   // ---------- design (tema) ----------
   const T = getTheme(cfg.design);
+  const CV = Boolean(cfg.curriculo);
+  const docs = (n) => (CV ? plural(n, "item", "itens") : plural(n, "documento", "documentos"));
   const C = { ...BASE_C, ...T.colors };
 
   // ---------- fontes ----------
@@ -247,6 +251,9 @@ export async function buildReport(cfg) {
   const qrSections = cfg.qr && window.qrcode ? sections.filter((s) => (s.links = s.items.filter((i) => i.url)).length) : [];
   const totalItems = sections.reduce((a, s) => a + s.items.length, 0);
   const totalFiles = sections.reduce((a, s) => a + s.items.filter((i) => i.path).length, 0);
+  // comprovante = arquivo anexado ou link (URL/DOI): o link também comprova o item
+  const temComp = (i) => Boolean(i.path || i.url);
+  const totalSemComp = sections.reduce((a, s) => a + s.items.filter((i) => !temComp(i)).length, 0);
   let done = 0;
   const progress = (label) => cfg.onProgress && cfg.onProgress({ done, total: Math.max(1, totalFiles), label });
 
@@ -292,7 +299,7 @@ export async function buildReport(cfg) {
     const brandX = M + logoSize + 18;
     rrect(p, brandX, logoTop - 6, 120, 18, 9, { color: hex(C.white), opacity: 0.20 });
     text(p, "LATTES MANAGER", brandX + 11, logoTop - 18.5, { font: F.bold, size: 8.5, color: C.white });
-    text(p, "Dossiê Consolidado de Comprovantes", brandX, logoTop - 44, { font: F.semi, size: 11.5, color: C.white, opacity: 0.95 });
+    text(p, CV ? "Curriculum Vitae" : "Dossiê Consolidado de Comprovantes", brandX, logoTop - 44, { font: F.semi, size: 11.5, color: C.white, opacity: 0.95 });
     text(p, `Emitido em ${today}`, brandX, logoTop - 62, { font: F.reg, size: 9, color: C.white, opacity: 0.82 });
 
     // Foto 3×4 em moldura com sombra suave à direita
@@ -309,7 +316,7 @@ export async function buildReport(cfg) {
     // Badge de identificação superior (espaçamento corrigido sem sobreposição)
     const badgeTop = H - 152;
     rrect(p, M, badgeTop, 185, 20, 10, { color: hex(C.white), opacity: 0.18 });
-    text(p, "DOCUMENTAÇÃO COMPROBATÓRIA", M + 12, badgeTop - 14, { font: F.bold, size: 8.5, color: C.white, opacity: 0.95 });
+    text(p, CV ? "CURRÍCULO LATTES" : "DOCUMENTAÇÃO COMPROBATÓRIA", M + 12, badgeTop - 14, { font: F.bold, size: 8.5, color: C.white, opacity: 0.95 });
 
     // Título e dados principais com emoji da classe em tamanho grande
     let y = H - 212;
@@ -352,10 +359,10 @@ export async function buildReport(cfg) {
     }
 
     // Cartão de identificação executivo
-    const totalWithoutFile = totalItems - totalFiles;
-    const contentLabel = totalWithoutFile > 0
-      ? `${plural(totalItems, "documento", "documentos")} · ${totalWithoutFile} sem comprovante`
-      : plural(totalItems, "documento", "documentos");
+    const totalWithoutFile = totalSemComp;
+    const contentLabel = totalWithoutFile > 0 && !CV
+      ? `${docs(totalItems)} · ${totalWithoutFile} sem comprovante`
+      : docs(totalItems);
     const rows = [
       ...(cfg.profile.rows || []),
       ...(score
@@ -805,10 +812,10 @@ export async function buildReport(cfg) {
     let p = doc.addPage(A4);
     const [W, H] = A4;
     const withFile = s.items.filter((i) => i.path).length;
-    const withoutFile = s.items.length - withFile;
-    const countSummary = withoutFile > 0 && !cfg.sample
-      ? `${plural(s.items.length, "documento", "documentos")} · ${withoutFile} sem comprovante`
-      : plural(s.items.length, "documento", "documentos");
+    const withoutFile = s.items.filter((i) => !temComp(i)).length;
+    const countSummary = withoutFile > 0 && !cfg.sample && !CV
+      ? `${docs(s.items.length)} · ${withoutFile} sem comprovante`
+      : docs(s.items.length);
     let y;
     if (T.section !== "band") y = drawSectionOpener(p, s, num, countSummary);
     else {
@@ -832,7 +839,7 @@ export async function buildReport(cfg) {
     y = H - 180;
     }
     const colX = M + 46;
-    const statusW = 74;
+    const statusW = CV ? 0 : 74;
     const colW = W - colX - M - statusW - 8;
     let lastTipo = null;
     s.items.forEach((it, ii) => {
@@ -852,15 +859,16 @@ export async function buildReport(cfg) {
         rrect(p, M, y + 4, W - 2 * M, 22, 6, { color: hex(s.color), opacity: 0.1 });
         p.drawRectangle({ x: M, y: y - 18, width: 3, height: 22, color: hex(s.color) });
         text(p, ellipsize(tipo, F.bold, 10.5, W - 2 * M - 120), M + 12, y - 11, { font: F.bold, size: 10.5, color: C.ink });
-        const cnt = plural(n, "documento", "documentos");
+        const cnt = docs(n);
         text(p, cnt, W - M - 10 - width(cnt, F.semi, 8.5), y - 10.5, { font: F.semi, size: 8.5, color: C.muted });
         it.tipoPage = doc.getPageCount();
         y -= 32;
         lastTipo = tipo;
       }
       let titleLines = wrap(it.title || "(sem título)", F.semi, 10, colW);
-      if (titleLines.length > 4) titleLines = [...titleLines.slice(0, 3), ellipsize(titleLines.slice(3).join(" "), F.semi, 10, colW)];
-      const metaLines = wrap(it.meta, F.reg, 8.5, colW).slice(0, 2);
+      const maxT = CV ? 8 : 4;
+      if (titleLines.length > maxT) titleLines = [...titleLines.slice(0, maxT - 1), ellipsize(titleLines.slice(maxT - 1).join(" "), F.semi, 10, colW)];
+      const metaLines = wrap(it.meta, F.reg, 8.5, colW).slice(0, CV ? 10 : 2);
       const rowH = titleLines.length * 13 + metaLines.length * 11 + 14;
       if (y - rowH < FOOT_H + 24) {
         p = doc.addPage(A4);
@@ -1173,10 +1181,10 @@ export async function buildReport(cfg) {
   // DESIGNS: capa, abertura de seção, cabeçalho e sumário de cada tema (themes.js)
   // =====================================================================
   function coverData() {
-    const totalWithoutFile = totalItems - totalFiles;
-    const contentLabel = totalWithoutFile > 0 && !cfg.sample
-      ? `${plural(totalItems, "documento", "documentos")} · ${totalWithoutFile} sem comprovante`
-      : plural(totalItems, "documento", "documentos");
+    const totalWithoutFile = totalSemComp;
+    const contentLabel = totalWithoutFile > 0 && !cfg.sample && !CV
+      ? `${docs(totalItems)} · ${totalWithoutFile} sem comprovante`
+      : docs(totalItems);
     const rows = [
       ...(cfg.profile.rows || []),
       ...(score
@@ -1221,7 +1229,7 @@ export async function buildReport(cfg) {
       textW -= PW + 34;
     }
     let y = H - 150;
-    tracked(p, "DOSSIÊ DE COMPROVANTES", M, y, { font: F.semi, size: 7.5, color: C.indigo }, 2.2);
+    tracked(p, CV ? "CURRICULUM VITAE" : "DOSSIÊ DE COMPROVANTES", M, y, { font: F.semi, size: 7.5, color: C.indigo }, 2.2);
     y -= 44;
     for (const l of wrap(d.title, F.light, 34, textW).slice(0, 4)) {
       text(p, l, M, y, { font: F.light, size: 34, color: C.ink });
@@ -1360,7 +1368,7 @@ export async function buildReport(cfg) {
     }
     p.drawRectangle({ x: M - 26, y: H - 330, width: 4, height: 190, color: hex(gold) });
     let y = H - 150;
-    tracked(p, "DOSSIÊ DE COMPROVANTES", M, y, { font: F.semi, size: 8, color: gold }, 2.2);
+    tracked(p, CV ? "CURRICULUM VITAE" : "DOSSIÊ DE COMPROVANTES", M, y, { font: F.semi, size: 8, color: gold }, 2.2);
     y -= 42;
     for (const l of wrap(d.title, F.display, 30, textW).slice(0, 4)) {
       text(p, l, M, y, { font: F.display, size: 30, color: C.white });
@@ -1417,7 +1425,7 @@ export async function buildReport(cfg) {
     const coral = C.coral || C.indigo;
     p.drawRectangle({ x: 0, y: H - 9, width: W, height: 9, color: hex(coral) });
     tracked(p, "LATTES MANAGER", M, H - 42, { font: F.display, size: 10, color: C.ink }, 2.6);
-    const ed = `DOSSIÊ · ${today}`;
+    const ed = `${CV ? "CURRÍCULO" : "DOSSIÊ"} · ${today}`;
     tracked(p, ed, W - M - trackedW(ed, F.semi, 8, 1.4), H - 42, { font: F.semi, size: 8, color: C.muted }, 1.4);
     hline(p, M, W - M, H - 54, 2, C.ink);
 
@@ -1466,7 +1474,7 @@ export async function buildReport(cfg) {
       const x = M + (i % 3) * (cw + 12), yy = baseY - Math.floor(i / 3) * 34;
       text(p, T.num(i + 1), x, yy - 6, { font: F.display, size: 20, color: s.color });
       text(p, ellipsize(s.name, F.bold, 9, cw - 40), x + 34, yy, { font: F.bold, size: 9, color: C.ink });
-      text(p, plural(s.items.length, "documento", "documentos"), x + 34, yy - 12, { size: 8, color: C.muted });
+      text(p, docs(s.items.length), x + 34, yy - 12, { size: 8, color: C.muted });
       chipLinks.push({ page: p, rect: [x, yy - 16, x + cw, yy + 14], s });
     });
   }
@@ -1533,7 +1541,7 @@ export async function buildReport(cfg) {
     y -= 22;
 
     // quadro 2: conteúdo
-    head("2. CONTEÚDO DO DOSSIÊ");
+    head(CV ? "2. CONTEÚDO DO CURRÍCULO" : "2. CONTEÚDO DO DOSSIÊ");
     const cols = [CW - 220, 110, 110];
     const cell = (x, w, s, bold = false, fill = null, alignRight = false) => {
       box(x, y, w, rowH, fill);
@@ -1542,21 +1550,23 @@ export async function buildReport(cfg) {
       text(p, t, alignRight ? x + w - 6 - width(t, f, 8.5) : x + 6, y - 13, { font: f, size: 8.5, color: C.ink });
     };
     cell(M, cols[0], "Seção", true, C.soft);
-    cell(M + cols[0], cols[1], "Documentos", true, C.soft, true);
-    cell(M + cols[0] + cols[1], cols[2], "Com comprovante", true, C.soft, true);
+    cell(M + cols[0], cols[1], CV ? "Itens" : "Documentos", true, C.soft, true);
+    cell(M + cols[0] + cols[1], cols[2], CV ? "Período" : "Com comprovante", true, C.soft, true);
     y -= rowH;
     for (const [i, s] of sections.entries()) {
       if (y - rowH * 2 < FOOT_H + 50) break;
       cell(M, cols[0], `${i + 1}. ${s.name}`);
       cell(M + cols[0], cols[1], String(s.items.length), false, null, true);
       const wf = cfg.sample ? s.items.length : s.items.filter((it) => it.path).length;
-      cell(M + cols[0] + cols[1], cols[2], String(wf), false, null, true);
+      const anos = s.items.map((it) => Number(it.ano)).filter((a) => a > 1900 && a < 2200);
+      const periodo = anos.length ? (Math.min(...anos) === Math.max(...anos) ? String(anos[0]) : `${Math.min(...anos)}–${Math.max(...anos)}`) : "—";
+      cell(M + cols[0] + cols[1], cols[2], CV ? periodo : String(wf), false, null, true);
       chipLinks.push({ page: p, rect: [M, y - rowH, M + CW, y], s });
       y -= rowH;
     }
     cell(M, cols[0], "Total", true);
     cell(M + cols[0], cols[1], String(totalItems), true, null, true);
-    cell(M + cols[0] + cols[1], cols[2], String(cfg.sample ? totalItems : totalFiles), true, null, true);
+    cell(M + cols[0] + cols[1], cols[2], CV ? "" : String(cfg.sample ? totalItems : totalFiles), true, null, true);
   }
 
   /** Abertura da seção (página da lista) nos temas sem a faixa em degradê. Devolve o y inicial. */
@@ -1668,7 +1678,7 @@ export async function buildReport(cfg) {
   // =====================================================================
   // 5. Referências de página na lista + sumário
   // =====================================================================
-  for (const r of refs) {
+  for (const r of CV ? [] : refs) {
     const it = r.item;
     let pageLabel = `p. ${it.page}`;
     if (it.pages && it.pages.length > 1) {
@@ -1677,6 +1687,7 @@ export async function buildReport(cfg) {
     }
     let label, fg, bg;
     if (cfg.sample) { label = `p. ${it.samplePage || 5}`; fg = C.indigo; bg = tint(C.indigo, 0.88); }
+    else if (!it.path && it.url) { label = "link"; fg = "#047857"; bg = "#d1fae5"; addUri(r.page, [M - 4, r.rowBottom, r.x + 4, r.rowTop], it.url); }
     else if (!it.path) { label = "sem comprovante"; fg = C.warn; bg = C.warnBg; }
     else if (it.absent) { label = "arquivo ausente"; fg = "#b91c1c"; bg = "#fee2e2"; }
     else if (it.missing) { label = `falhou · ${pageLabel}`; fg = C.warn; bg = C.warnBg; }
@@ -1700,10 +1711,10 @@ export async function buildReport(cfg) {
   {
     let ti = 0;
     let p = tocPages[0];
-    const totalWithoutFile = totalItems - totalFiles;
-    const tocSub = totalWithoutFile > 0 && !cfg.sample
-      ? `${plural(sections.length, "seção", "seções")} · ${plural(totalItems, "documento", "documentos")} · ${totalWithoutFile} sem comprovante · clique para navegar`
-      : `${plural(sections.length, "seção", "seções")} · ${plural(totalItems, "documento", "documentos")} · clique para navegar`;
+    const totalWithoutFile = totalSemComp;
+    const tocSub = totalWithoutFile > 0 && !cfg.sample && !CV
+      ? `${plural(sections.length, "seção", "seções")} · ${docs(totalItems)} · ${totalWithoutFile} sem comprovante · clique para navegar`
+      : `${plural(sections.length, "seção", "seções")} · ${docs(totalItems)} · clique para navegar`;
     let y = pageHeader(p, "Sumário", tocSub);
     const [W] = A4;
     const line = (fn) => {
@@ -1753,7 +1764,7 @@ export async function buildReport(cfg) {
           titleOffset = M + 54;
         }
         text(pg, s.name, titleOffset, yy, { font: F.bold, size: 12, color: C.ink });
-        const right = `${plural(s.items.length, "documento", "documentos")}    p. ${s.startPage}`;
+        const right = `${docs(s.items.length)}    p. ${s.startPage}`;
         const rw = width(right, F.semi, 10);
         const lx = titleOffset + width(s.name, F.bold, 12) + 8;
         pg.drawLine({ start: { x: lx, y: yy + 3 }, end: { x: W - M - rw - 8, y: yy + 3 }, thickness: 0.7, color: hex(C.line), dashArray: [1.5, 3] });
@@ -1845,7 +1856,7 @@ export async function buildReport(cfg) {
   outline.push({ title: "Sumário", page: tocStart });
   const scoreMark = () => outline.push({ title: `Quadro de pontuação (${fmtPts(score.totalCapped)} pts)`, page: scoreStart });
   const itemMark = (it) => ({
-    title: `${it.num}  ${(it.title || "").slice(0, 90)}${it.path ? "" : "  [sem comprovante]"}`,
+    title: `${it.num}  ${(it.title || "").slice(0, 90)}${it.path || it.url || CV ? "" : "  [sem comprovante]"}`,
     page: it.page && !it.absent ? it.page : it.listPage,
   });
   sections.forEach((s, si) => {
@@ -1894,9 +1905,9 @@ export async function buildReport(cfg) {
     doc.catalog.set(PDFName.of("Outlines"), rootRef);
   }
 
-  doc.setTitle(cfg.title || "Comprovantes Lattes");
+  doc.setTitle(cfg.title || (CV ? "Curriculum Vitae" : "Comprovantes Lattes"));
   doc.setAuthor(cfg.profile.nome || "");
-  doc.setSubject(cfg.subtitle || "Comprovantes do Currículo Lattes");
+  doc.setSubject(cfg.subtitle || (CV ? "Currículo Lattes" : "Comprovantes do Currículo Lattes"));
   doc.setCreator(`Lattes Manager v${cfg.version}`);
   doc.setProducer(`Lattes Manager v${cfg.version} (pdf-lib)`);
   doc.setCreationDate(now);

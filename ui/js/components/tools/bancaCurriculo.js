@@ -3,8 +3,8 @@
 // e os trechos de revisão compartilhados com a aba "Detalhamento das notas".
 
 import { api } from "../../api.js";
-import { CATEGORY_SCHEMAS, escapeHtml, showToast } from "../../utils.js";
-import { categoriasDe, matchesRule, recordHasProof } from "../../scoring.js";
+import { CATEGORY_SCHEMAS, escapeHtml, linkComprovante, showToast, temComprovante } from "../../utils.js";
+import { categoriasDe, itemKeyOf, itensUnificadosDoBarema, labelSemCodigo, matchesRule, recordHasProof } from "../../scoring.js";
 import { chaveGravar, ehArtigo, linksBusca, salvarFi } from "../../revistas.js";
 
 export const fmtPts = (n) => Number(n || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -16,19 +16,33 @@ const numBr = (v) => {
   return Number.isFinite(n) ? n : null;
 };
 
+/** Link que comprova o registro (sem arquivo): abre no navegador. */
+const botaoLink = (rec, rotulo = "🔗") => {
+  const u = linkComprovante(rec);
+  return u ? `<a class="rb-link" href="${escapeHtml(u)}" title="Comprovante por link: ${escapeHtml(u)}">${rotulo}</a>` : "";
+};
+
 /** Chave da revisão de um item pontuado. */
 export const chaveItem = (it) => `${it.category}:${it.rec?.id ?? it.id}`;
 
 /** Formulário de revisão da nota de um registro (usado em lista e em tabela). */
-export function formRevisao(c, it) {
+export function formRevisao(c, it, barema = null) {
   const chave = chaveItem(it);
+  const itemOpts = barema
+    ? itensUnificadosDoBarema(barema)
+        .flatMap((s) => s.items)
+        .map((x) => `<option value="${escapeHtml(x.key)}" ${x.key === it.itemKey ? "selected" : ""}>${x.item ? `${escapeHtml(x.item)}. ` : ""}${escapeHtml(x.label)}</option>`)
+        .join("")
+    : "";
   return `<div class="bc-rev-form" data-rev-form="${c.id}|${escapeHtml(chave)}">
+    ${itemOpts ? `<label class="bc-rev-mot">Enquadramento no barema <select class="form-select" data-rev-item>${itemOpts}</select></label>` : ""}
     <label>Pontuação da banca <input class="form-input" type="number" min="0" step="0.01" data-rev-pts value="${it.revisado ? it.pts : ""}" placeholder="${fmtPts(it.revisado ? it.ptsBarema : it.pts)}"/></label>
-    <label class="bc-rev-mot">Justificativa (vai para a ata) <input class="form-input" data-rev-mot value="${escapeHtml(it.motivo || "")}" placeholder="Ex.: periódico sem revisão por pares / fator de impacto baixo"/></label>
-    <span class="bc-hint">Pelo barema: ${fmtPts(it.revisado ? it.ptsBarema : it.pts)}. Use 0 para desconsiderar o item.</span>
+    <label class="bc-rev-mot">Justificativa (vai para a ata) <input class="form-input" data-rev-mot value="${escapeHtml(it.motivo || "")}" placeholder="Ex.: periódico sem revisão por pares / item reenquadrado"/></label>
+    <span class="bc-hint">Pelo barema: ${fmtPts(it.revisado ? it.ptsBarema : it.pts)}. Use 0 (ou Glosar) para desconsiderar o item.</span>
     <div class="bc-rev-acts">
       <button type="button" class="btn btn-primary btn-sm" data-rev-ok>Salvar</button>
-      ${it.revisado ? `<button type="button" class="btn btn-secondary btn-sm" data-rev-del>↺ Voltar ao barema</button>` : ""}
+      <button type="button" class="btn btn-secondary btn-sm" data-rev-glosar title="Zerar pontuação deste item">✕ Glosar (0 pts)</button>
+      ${it.revisado || it.reclassificado ? `<button type="button" class="btn btn-secondary btn-sm" data-rev-del>↺ Voltar ao barema</button>` : ""}
       <button type="button" class="btn btn-secondary btn-sm" data-rev-cancel>Cancelar</button>
     </div>
   </div>`;
@@ -47,7 +61,7 @@ export function itemRevisavel(st, c, it) {
   return `<li class="${it.revisado ? "bc-li-rev" : ""}">
     <span class="muted">${it.ano || ""}</span> ${escapeHtml(it.titulo || "(sem título)")} ${ptsHtml(it)}
     ${it.note ? `<span class="bc-hint">(${escapeHtml(it.note)})</span>` : ""}
-    ${it.rec?.path ? `<button type="button" class="rb-link" data-ver="${c.id}|${escapeHtml(it.category)}|${it.rec.id}">📎 comprovante</button>` : `<span class="bc-err">sem comprovante</span>`}
+    ${it.rec?.path ? `<button type="button" class="rb-link" data-ver="${c.id}|${escapeHtml(it.category)}|${it.rec.id}">📎 comprovante</button>` : botaoLink(it.rec || {}, "🔗 link") || `<span class="bc-err">sem comprovante</span>`}
     ${editando ? "" : `<button type="button" class="rb-link bc-rev-btn" data-rev="${c.id}|${escapeHtml(chaveItem(it))}">✏️ ${it.revisado ? "rever nota" : "editar nota"}</button>`}
     ${it.revisado && !editando ? `<div class="bc-rev-motivo">✏️ Revisado pela banca${it.motivo ? `: ${escapeHtml(it.motivo)}` : ""}</div>` : ""}
     ${editando ? formRevisao(c, it) : ""}
@@ -81,11 +95,18 @@ export function bindRevisoes(root, { st, proc, view, salvar, depois }) {
       depois();
     };
     form.querySelector("[data-rev-ok]")?.addEventListener("click", () => {
-      const v = numBr(form.querySelector("[data-rev-pts]").value);
+      const rawPts = form.querySelector("[data-rev-pts]").value;
+      const itemSel = form.querySelector("[data-rev-item]")?.value || "";
+      const v = rawPts.trim() === "" && itemSel ? null : numBr(rawPts);
       const motivo = form.querySelector("[data-rev-mot]").value.trim();
-      if (v == null || v < 0) return showToast("Informe a pontuação da banca (0 ou mais).", "error");
+      if (rawPts.trim() !== "" && (v == null || v < 0)) return showToast("Informe a pontuação da banca (0 ou mais).", "error");
+      if (v == null && !itemSel) return showToast("Informe a pontuação da banca (0 ou mais).", "error");
       if (!motivo && !window.confirm("Salvar a revisão sem justificativa? Ela aparece na ata.")) return;
-      gravar({ pts: v, motivo });
+      gravar({ ...(v != null ? { pts: v } : {}), ...(itemSel ? { itemKey: itemSel } : {}), motivo });
+    });
+    form.querySelector("[data-rev-glosar]")?.addEventListener("click", () => {
+      const motivo = form.querySelector("[data-rev-mot]").value.trim() || "Desconsiderado pela banca";
+      gravar({ pts: 0, motivo });
     });
     form.querySelector("[data-rev-del]")?.addEventListener("click", () => gravar(null));
     form.querySelector("[data-rev-cancel]")?.addEventListener("click", () => {
@@ -147,10 +168,11 @@ export function abrirCurriculo(ctx, cid) {
     st.cvFechar = null;
     st.editRev = null;
     root.innerHTML = "";
-    document.removeEventListener("keydown", onKey);
+    document.removeEventListener("keydown", onKey, true);
     ctx.aoMudar();
   };
-  document.addEventListener("keydown", onKey);
+  // fase de captura: roda antes do atalho do visualizador, que então fecha só o comprovante
+  document.addEventListener("keydown", onKey, true);
   st.cvFechar = fechar;
   desenhar(ctx, root);
 }
@@ -182,16 +204,19 @@ function qualisCell(rec) {
 }
 
 /** Linha de um artigo, com as métricas da revista. */
-function linhaArtigo(st, c, it, rec, pontuado, motivo = "") {
+function linhaArtigo(st, c, it, rec, pontuado, motivo = "", barema = null) {
   const m = rec.metricas || {};
   const chave = chaveGravar(rec, { issn: m.issn });
   const rv = (chave && st.fi[chave]) || {};
   const links = linksBusca(rec.journal, m.issn);
+  // DOI no identificador (que também pode guardar nome de arquivo) ou colado como URL
+  const doi = (String(rec.identifier || rec.doi || "").trim().match(/10\.\d{4,9}\/\S+/) || [])[0] || "";
   const editando = pontuado && st.editRev === `${c.id}|${chaveItem(it)}`;
   return `<tr class="${it?.revisado ? "bc-li-rev" : ""}">
     <td class="num">${escapeHtml(String(rec.ano ?? ""))}</td>
     <td class="bcw-tit"><div>${escapeHtml(rec.titulo || "(sem título)")}</div>
       <small class="muted">${escapeHtml(rec.journal || "revista não informada")}${m.issn ? ` · ISSN ${escapeHtml(m.issn)}` : ""}</small>
+      ${doi ? `<div><small class="muted">DOI <button type="button" class="mt-link" data-open-url="https://doi.org/${escapeHtml(doi)}" title="Abrir o artigo pelo DOI">${escapeHtml(doi)}</button></small></div>` : ""}
       ${it?.revisado && !editando ? `<div class="bc-rev-motivo">✏️ Revisado pela banca${it.motivo ? `: ${escapeHtml(it.motivo)}` : ""}</div>` : ""}
       ${it?.note ? `<div class="bc-hint">${escapeHtml(it.note)}</div>` : ""}
       ${motivo ? `<div class="bc-hint">${escapeHtml(motivo)}</div>` : ""}</td>
@@ -206,7 +231,7 @@ function linhaArtigo(st, c, it, rec, pontuado, motivo = "") {
       ${m.fi != null && rv.fi == null ? `<small class="bcw-src">${escapeHtml(m.fiFonte || "")}</small>` : ""}</td>
     <td class="num">${pontuado ? ptsHtml(it) : `<span class="muted">—</span>`}</td>
     <td class="bcw-acts">
-      ${rec.path ? `<button type="button" class="rb-link" data-ver="${c.id}|producoes|${rec.id}" title="Ver o comprovante">📎</button>` : `<span class="bc-err" title="Sem comprovante">✕</span>`}
+      ${rec.path ? `<button type="button" class="rb-link" data-ver="${c.id}|producoes|${rec.id}" title="Ver o comprovante">📎</button>` : botaoLink(rec) || `<span class="bc-err" title="Sem comprovante">✕</span>`}
       ${pontuado && !editando ? `<button type="button" class="rb-link" data-rev="${c.id}|${escapeHtml(chaveItem(it))}" title="${it.revisado ? "Rever a nota" : "Editar a nota"}">✏️</button>` : ""}
       <span class="bcw-busca"><button type="button" class="rb-link" title="Buscar a revista">🔎</button><span class="bcw-busca-menu">
         <button type="button" data-open-url="${escapeHtml(links.jcr)}">Fator de impacto (JCR)</button>
@@ -214,11 +239,11 @@ function linhaArtigo(st, c, it, rec, pontuado, motivo = "") {
         <button type="button" data-open-url="${escapeHtml(links.sucupira)}">Qualis (Sucupira)</button>
       </span></span>
     </td>
-  </tr>${editando ? `<tr class="bcw-rev-tr"><td colspan="9">${formRevisao(c, it)}</td></tr>` : ""}`;
+  </tr>${editando ? `<tr class="bcw-rev-tr"><td colspan="9">${formRevisao(c, it, barema)}</td></tr>` : ""}`;
 }
 
 /** Linha de um registro comum. */
-function linhaRegistro(st, c, cat, rec, it, motivo) {
+function linhaRegistro(st, c, cat, rec, it, motivo, barema = null) {
   const editando = it && st.editRev === `${c.id}|${chaveItem(it)}`;
   return `<tr class="${it?.revisado ? "bc-li-rev" : ""}">
     <td class="num">${escapeHtml(String(rec.ano ?? ""))}${rec.ano_fim && rec.ano_fim !== rec.ano ? `–${escapeHtml(String(rec.ano_fim))}` : ""}</td>
@@ -229,10 +254,10 @@ function linhaRegistro(st, c, cat, rec, it, motivo) {
       ${motivo ? `<div class="bc-hint">${escapeHtml(motivo)}</div>` : ""}</td>
     <td class="num">${it ? `${ptsHtml(it)}${it.anos != null ? `<div class="bc-hint">${it.anos} ano(s)</div>` : ""}` : `<span class="muted">—</span>`}</td>
     <td class="bcw-acts">
-      ${rec.path ? `<button type="button" class="rb-link" data-ver="${c.id}|${escapeHtml(cat)}|${rec.id}" title="Ver o comprovante">📎</button>` : `<span class="bc-err" title="Sem comprovante">✕</span>`}
+      ${rec.path ? `<button type="button" class="rb-link" data-ver="${c.id}|${escapeHtml(cat)}|${rec.id}" title="Ver o comprovante">📎</button>` : botaoLink(rec) || `<span class="bc-err" title="Sem comprovante">✕</span>`}
       ${it && !editando ? `<button type="button" class="rb-link" data-rev="${c.id}|${escapeHtml(chaveItem(it))}" title="${it.revisado ? "Rever a nota" : "Editar a nota"}">✏️</button>` : ""}
     </td>
-  </tr>${editando ? `<tr class="bcw-rev-tr"><td colspan="4">${formRevisao(c, it)}</td></tr>` : ""}`;
+  </tr>${editando ? `<tr class="bcw-rev-tr"><td colspan="4">${formRevisao(c, it, barema)}</td></tr>` : ""}`;
 }
 
 const cabArtigos = `<tr><th class="num">Ano</th><th>Artigo / revista</th><th>Qualis</th><th class="num" title="Percentil CiteScore (Scopus) na melhor área">Percentil</th><th class="num">CiteScore</th><th class="num">SJR</th><th class="num" title="Fator de impacto (JCR). Em cinza, a média de citações em 2 anos da OpenAlex (referência)">FI (JCR)</th><th class="num">Pontos</th><th></th></tr>`;
@@ -252,7 +277,7 @@ function desenhar(ctx, root) {
   const passa = (rec, it) => {
     if (q && !textoBusca(rec).includes(q)) return false;
     if (cv.filtro === "revisados") return Boolean(it?.revisado);
-    if (cv.filtro === "sem") return !rec.path;
+    if (cv.filtro === "sem") return !temComprovante(rec);
     if (cv.filtro === "pontuados") return Boolean(it);
     if (cv.filtro === "nao") return !it;
     return true;
@@ -265,17 +290,31 @@ function desenhar(ctx, root) {
   for (const g of sc?.groups || []) {
     const regrasHtml = [];
     const navR = [];
+    // consolida critérios que compartilham o mesmo código de item dentro do grupo
+    const unif = new Map();
     for (const r of g.rules) {
-      const its = (sc.items || []).filter((x) => x.ruleId === r.id && passa(x.rec, x));
+      const k = itemKeyOf(r);
+      const prev = unif.get(k);
+      if (!prev) unif.set(k, { ...r, _ids: new Set([r.id]) });
+      else {
+        prev.qtd += r.qtd;
+        prev.pts += r.pts;
+        prev._ids.add(r.id);
+      }
+    }
+    for (const r of unif.values()) {
+      const its = (sc.items || []).filter((x) => r._ids.has(x.ruleId) && passa(x.rec, x));
       if (!its.length) continue;
       const artigos = its.every((x) => x.category === "producoes" && ehArtigo(x.rec));
       const anchor = `bcw-r-${r.id.replace(/[^A-Za-z0-9_-]/g, "_")}`;
-      navR.push(`<a href="#${anchor}" data-ancora="${anchor}"><span>${escapeHtml(r.item ? `${r.item} ` : "")}${escapeHtml(r.label)}</span><b>${fmtPts(r.pts)}</b></a>`);
+      // o rótulo pode já trazer o código ("1. Trabalhos completos"): mostra o código uma vez só
+      const rotulo = labelSemCodigo(r.label, r.item);
+      navR.push(`<a href="#${anchor}" data-ancora="${anchor}"><span>${escapeHtml(r.item ? `${r.item}. ` : "")}${escapeHtml(rotulo)}</span><b>${fmtPts(r.pts)}</b></a>`);
       regrasHtml.push(`<section class="bcw-sec" id="${anchor}">
-        <div class="bcw-sec-h"><b>${r.item ? `<span class="bcw-cod">${escapeHtml(r.item)}</span>` : ""}${escapeHtml(r.label)}</b>
+        <div class="bcw-sec-h"><b>${r.item ? `<span class="bcw-cod">${escapeHtml(r.item)}</span>` : ""}${escapeHtml(rotulo)}</b>
           <span class="muted">${r.qtd} registro(s) × ${fmtPts(r.weight)}${r.cap != null ? ` · teto ${fmtPts(r.cap)}` : ""}</span><b class="bcw-pts">${fmtPts(r.pts)}</b></div>
         <div class="tl-table"><table class="data-table bcw-table ${artigos ? "bcw-art" : ""}"><thead>${artigos ? cabArtigos : cabRegistros}</thead><tbody>
-          ${its.map((it) => (artigos ? linhaArtigo(st, c, it, it.rec, true) : linhaRegistro(st, c, it.category, it.rec, it))).join("")}
+          ${its.map((it) => (artigos ? linhaArtigo(st, c, it, it.rec, true, "", barema) : linhaRegistro(st, c, it.category, it.rec, it, "", barema))).join("")}
         </tbody></table></div>
       </section>`);
     }
@@ -343,7 +382,9 @@ function desenhar(ctx, root) {
       <nav class="bcw-nav">
         ${nav.join("") || `<p class="muted">Nada encontrado.</p>`}
         <div class="bcw-cand">
+          <label class="rb-switch"><input type="checkbox" data-crev ${c.revisado && !c.ausente ? "checked" : ""}/><i></i><span><b>Currículo revisado</b> pela banca${c.revisado && c.revisadoEm ? ` <small class="muted">(${escapeHtml(c.revisadoEm.split("-").reverse().join("/"))})</small>` : ""}</span></label>
           <label class="rb-switch"><input type="checkbox" data-aus="${c.id}" ${c.ausente ? "checked" : ""}/><i></i><span>Ausente / desclassificado</span></label>
+          <small class="bc-hint">A ata só é emitida quando todos os candidatos estão com o currículo revisado ou ausentes.</small>
           <label class="rb-field"><span>Nome do candidato</span><input class="form-input" data-cnome="${c.id}" value="${escapeHtml(c.nome)}"/></label>
           <label class="rb-field"><span>Observação da banca (vai para a ata)</span><textarea class="form-textarea" rows="3" data-cobs="${c.id}">${escapeHtml(c.obs || "")}</textarea></label>
           <small class="bc-hint">Pacote gerado em ${escapeHtml(c.criado || "—")} (versão ${escapeHtml(c.versao || "—")}).</small>
@@ -488,8 +529,19 @@ function ligar(ctx, root, c) {
   });
 
   // dados do candidato
+  root.querySelector("[data-crev]")?.addEventListener("change", (e) => {
+    c.revisado = e.target.checked;
+    c.revisadoEm = c.revisado ? new Date().toISOString().slice(0, 10) : null;
+    if (c.revisado) c.ausente = false;
+    ctx.salvar();
+    mudou();
+  });
   root.querySelector("[data-aus]")?.addEventListener("change", (e) => {
     c.ausente = e.target.checked;
+    if (c.ausente) {
+      c.revisado = false;
+      c.revisadoEm = null;
+    }
     ctx.salvar();
     mudou();
   });

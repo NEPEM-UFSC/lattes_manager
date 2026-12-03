@@ -5,9 +5,11 @@
 
 import { api } from "../../api.js";
 import { escapeHtml, showToast } from "../../utils.js";
-import { notasEntreCandidatos, resolveBaremas, scoreRecords } from "../../scoring.js";
+import { labelSemCodigo, notasEntreCandidatos, resolveBaremas, scoreRecords } from "../../scoring.js";
 import { carregarFi, comMetricas } from "../../revistas.js";
 import { abrirCurriculo, atualizarCurriculo, bindRevisoes, itemRevisavel } from "./bancaCurriculo.js";
+import { abaGraficos, bindGraficos } from "./bancaCharts.js";
+import { hashBarema, hashConfere, hashCurto } from "./baremaEditor.js";
 
 const KEY = "banca";
 const FUNCOES = ["Presidente", "Membro", "Membro externo", "Secretário(a)", "Suplente"];
@@ -22,100 +24,7 @@ const slug = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").rep
 // =====================================================================
 // Pacote de inscrição (candidato)
 // =====================================================================
-export async function renderInscricaoTool(view) {
-  const st = view.state;
-  if (!st.loaded) {
-    st.loaded = true;
-    const [stats, perfil, cad] = await Promise.all([
-      api.getAppStats().catch(() => null),
-      api.getSetting("profile").catch(() => null),
-      api.getCadastro?.().catch(() => null),
-    ]);
-    st.stats = stats;
-    st.nome = perfil?.values?.nome || cad?.cadastro?.nome || "";
-  }
-  const total = st.stats?.total_records ?? "—";
-  const comArq = st.stats ? Object.values(st.stats.with_file_by_category || {}).reduce((a, b) => a + b, 0) : "—";
-  view.shell(
-    "Exportar currículo para inscrição",
-    "Gera o pacote (.zip) que você envia na inscrição de um concurso ou processo seletivo",
-    `<div class="ql-wrap">
-      <div class="ql-step">
-        <h4>📦 O que vai no pacote</h4>
-        <p>Todos os registros do seu currículo (banco de dados) e <b>todos os comprovantes</b>, num único arquivo .zip. A banca importa esse arquivo no Lattes Manager, pontua pelo barema do edital e confere cada comprovante.</p>
-        <div class="ql-tiles">
-          <div class="pd-tile good"><b>${escapeHtml(st.nome || "—")}</b><span>candidato (Dados Gerais › nome)</span></div>
-          <div class="pd-tile good"><b>${total}</b><span>registros</span></div>
-          <div class="pd-tile good"><b>${comArq}</b><span>registros com comprovante</span></div>
-        </div>
-        ${st.nome ? "" : `<p class="bc-warn">⚠️ Preencha seu nome em Dados Gerais › Ficha Cadastral: é assim que a banca vai identificar o seu currículo.</p>`}
-        <ul class="bc-list">
-          <li>Antes de gerar, confira em Ferramentas › <b>Painel de pendências</b> se há registros sem comprovante ou com arquivo ausente.</li>
-          <li>O pacote leva dados pessoais (Ficha Cadastral). Envie só pelo canal indicado no edital.</li>
-          <li>Os dados sensíveis marcados para a capa (em Dados Gerais › Ficha Cadastral, ícone 📑) entram no PDF; confira antes.</li>
-        </ul>
-        <label class="rb-switch"><input type="checkbox" id="bc-com-pdf" ${st.semPdf ? "" : "checked"} ${st.busy ? "disabled" : ""}/><i></i><span>Incluir o <b>PDF do currículo com os comprovantes</b> (capa, sumário, listas e comprovantes, no design escolhido por último em Gerar comprovantes). Recomendado: a banca abre e lê direto.</span></label>
-        <div class="ql-actions">
-          <button type="button" class="btn btn-primary" id="bc-export" ${st.busy ? "disabled" : ""}>${st.busy ? "Gerando o pacote…" : "📦 Gerar pacote de inscrição (.zip)"}</button>
-        </div>
-        ${st.progress ? `<div class="bc-progress"><div class="rb-bar"><div class="rb-bar-fill" style="width:${st.progress.pct}%"></div></div><small>${escapeHtml(st.progress.label)}</small></div>` : ""}
-        ${st.result ? `<div class="bc-ok">✅ Pacote gerado: <b>${escapeHtml(st.result.path)}</b> · ${(st.result.bytes / 1048576).toFixed(1)} MB · ${st.result.files} comprovante(s)${st.result.comPdf ? " + PDF do currículo" : ""}
-          <button type="button" class="rb-link" id="bc-reveal">Mostrar na pasta</button></div>` : ""}
-      </div>
-    </div>`
-  );
-  view.el.querySelector("#bc-com-pdf")?.addEventListener("change", (e) => (st.semPdf = !e.target.checked));
-  view.el.querySelector("#bc-reveal")?.addEventListener("click", () => api.revealInExplorer(st.result.path).catch((e) => showToast(String(e), "error")));
-  view.el.querySelector("#bc-export")?.addEventListener("click", async () => {
-    const d = new Date();
-    const dest = await api.selectSavePath(`Inscricao_${slug(st.nome || "candidato")}_${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}.zip`, "zip").catch(() => null);
-    if (!dest) return;
-    st.busy = true;
-    st.result = null;
-    st.progress = { pct: 0, label: "Preparando…" };
-    renderInscricaoTool(view);
-    const off = await api.onBackupProgress(({ done, total, name }) => {
-      st.progress = { pct: Math.round((done / Math.max(1, total)) * 100), label: `${done}/${total} · ${name}` };
-      const bar = view.el.querySelector(".bc-progress .rb-bar-fill");
-      const lab = view.el.querySelector(".bc-progress small");
-      if (bar) bar.style.width = `${st.progress.pct}%`;
-      if (lab) lab.textContent = st.progress.label;
-    });
-    const mostra = (pct, label) => {
-      st.progress = { pct, label };
-      const bar = view.el.querySelector(".bc-progress .rb-bar-fill");
-      const lab = view.el.querySelector(".bc-progress small");
-      if (bar) bar.style.width = `${pct}%`;
-      if (lab) lab.textContent = label;
-    };
-    try {
-      // 1) PDF do currículo com os comprovantes (gerado aqui) → arquivo temporário
-      let pdfPath = null;
-      if (!st.semPdf) {
-        const { buildFullDossier } = await import("../reportBuilder.js");
-        const res = await buildFullDossier({
-          onProgress: ({ done, total, label }) => mostra(Math.round((done / Math.max(1, total)) * 100), `PDF do currículo · ${label}`),
-        });
-        if (res?.bytes) {
-          mostra(100, "Gravando o PDF do currículo…");
-          pdfPath = await api.writePreviewTemp(`curriculo_${slug(st.nome || "candidato")}.pdf`, res.bytes);
-        }
-      }
-      // 2) pacote: banco + comprovantes (+ PDF)
-      mostra(0, "Montando o pacote…");
-      st.result = await api.exportInscricao(dest, pdfPath);
-      st.result.comPdf = Boolean(pdfPath);
-      showToast("Pacote de inscrição gerado.", "success");
-    } catch (e) {
-      showToast(`Erro ao gerar o pacote: ${e}`, "error", 7000);
-    } finally {
-      off?.();
-      st.busy = false;
-      st.progress = null;
-      if (view.active === "inscricao") renderInscricaoTool(view);
-    }
-  });
-}
+export { renderInscricaoTool } from "./inscricaoTool.js";
 
 // =====================================================================
 // Banca avaliadora
@@ -131,7 +40,7 @@ async function carregar(st) {
   };
   st.baremas = resolveBaremas(baremas);
   if (!st.cfg.processos.some((p) => p.id === st.cfg.ativo)) st.cfg.ativo = st.cfg.processos[0]?.id || null;
-  st.tab ||= st.cfg.processos.length ? "candidatos" : "banca";
+  st.tab ||= st.cfg.processos.length > 1 ? "processos" : st.cfg.processos.length ? "candidatos" : "banca";
 }
 
 function salvar(st) {
@@ -139,6 +48,68 @@ function salvar(st) {
 }
 
 const procAtivo = (st) => st.cfg.processos.find((p) => p.id === st.cfg.ativo) || null;
+
+/** Código (hash) do barema: calculado uma vez por objeto e redesenha a tela quando fica pronto. */
+function hashDoBarema(st, barema) {
+  if (!barema) return null;
+  st.hashes ||= new WeakMap();
+  if (!st.hashes.has(barema)) {
+    st.hashes.set(barema, null);
+    hashBarema(barema)
+      .then((h) => {
+        st.hashes.set(barema, h);
+        if (st.view?.active === "banca") renderBancaTool(st.view);
+      })
+      .catch(() => {});
+  }
+  return st.hashes.get(barema);
+}
+
+/**
+ * Situação do pacote de inscrição: "conferido" (íntegro e igual ao código informado na inscrição),
+ * "ok" (íntegro), "alterado" (não confere com o próprio selo), "divergente" (código diferente do
+ * informado) ou "sem_selo" (pacote de versão anterior, sem código).
+ */
+export function situacaoPacote(c) {
+  if (!c.codigo) return "sem_selo";
+  if (c.codigoInformado && !hashConfere(c.codigoInformado, c.codigo)) return "divergente";
+  if (c.integridade === "alterado") return "alterado";
+  return c.codigoInformado ? "conferido" : "ok";
+}
+
+function seloPacote(c) {
+  const sit = situacaoPacote(c);
+  const lista = (c.alterados || []).slice(0, 12).join("\n");
+  const [cls, txt, dica] = {
+    conferido: ["ok", "✅ código conferido", "O pacote está íntegro e o código é igual ao informado pelo candidato na inscrição."],
+    ok: ["ok", "✅ pacote íntegro", "O conteúdo confere com o selo do pacote. Para garantir que é o mesmo pacote enviado, digite o código que o candidato informou na inscrição."],
+    alterado: ["bad", "⚠️ pacote alterado", `O conteúdo não confere com o selo gerado pelo Lattes Manager (arquivos mexidos depois da geração):\n${lista}`],
+    divergente: ["bad", "⛔ código diferente do informado", "O código deste pacote não é o que o candidato informou na inscrição: o pacote recebido não é o mesmo que foi gerado na inscrição."],
+    sem_selo: ["", "pacote sem código", "Pacote gerado por uma versão anterior do Lattes Manager, sem o código de integridade."],
+  }[sit];
+  return `<div class="bc-pacote">
+    <span class="bc-selo ${cls}" title="${escapeHtml(dica)}">${txt}</span>
+    ${c.codigo ? `<span class="mono bc-cod" title="Código da inscrição: ${escapeHtml(c.codigo)}">${hashCurto(c.codigo)}</span>
+    <input class="form-input bc-cod-inf" data-cod-inf="${c.id}" value="${escapeHtml(c.codigoInformado || "")}" placeholder="código informado na inscrição" title="Código que o candidato informou no formulário de inscrição (completo ou os 12 primeiros dígitos)"/>` : ""}
+  </div>`;
+}
+
+/** Situação do currículo de cada candidato: a ata só sai com todos revisados ou ausentes. */
+export const estadoRevisao = (c) => (c.ausente ? "ausente" : c.revisado ? "revisado" : "pendente");
+const pendentesRevisao = (proc) => proc.candidatos.filter((c) => estadoRevisao(c) === "pendente");
+
+/** Botões Pendente / Revisado / Ausente de um candidato. */
+function seletorRevisao(c) {
+  const e = estadoRevisao(c);
+  const op = [
+    ["pendente", "Pendente", "Currículo ainda não revisado pela banca"],
+    ["revisado", "✓ Revisado", "A banca conferiu o currículo e os comprovantes"],
+    ["ausente", "Ausente", "Candidato ausente ou desclassificado: fica fora da classificação"],
+  ];
+  return `<div class="seg bc-rev-seg" role="group" aria-label="Revisão do currículo de ${escapeHtml(c.nome)}">${op
+    .map(([k, t, dica]) => `<button type="button" class="${e === k ? `on ${k}` : ""}" data-cst="${c.id}|${k}" title="${dica}">${t}</button>`)
+    .join("")}</div>`;
+}
 
 /**
  * Registros do candidato com as métricas das revistas dos artigos (Qualis efetivo, percentil,
@@ -154,6 +125,7 @@ function regsDe(st, proc, cid) {
 function pontuar(st, proc) {
   const barema = st.baremas.find((b) => b.id === proc.baremaId);
   if (!barema) return { barema: null, colunas: [], linhas: [] };
+  const procHash = hashDoBarema(st, barema);
   const period = proc.de || proc.ate ? { from: proc.de || null, to: proc.ate || null } : null;
   const colMap = new Map();
   // ordem dos grupos: a do barema (grupos definidos) e depois a de aparição
@@ -161,7 +133,24 @@ function pontuar(st, proc) {
   const linhas = proc.candidatos.map((c) => {
     const regs = regsDe(st, proc, c.id);
     if (!regs) return { c, carregando: true, total: 0, grupos: {} };
-    const sc = scoreRecords(barema, regs, { onlyWithProof: Boolean(proc.soComprovante), period, revisoes: proc.revisoes?.[c.id] || null });
+    const meta = st.alocs?.[c.id];
+    // alocação do candidato: vale se foi feita sobre o mesmo barema (mesmo código ou mesmo id)
+    const mesmoId = Boolean(meta?.baremaId) && meta.baremaId === barema.id;
+    const mesmoHash = Boolean(meta?.baremaHash && procHash) && meta.baremaHash === procHash;
+    const usarAloc = Boolean(meta?.alocacoes && (mesmoHash || mesmoId || (!meta.baremaHash && !meta.baremaId)));
+    // barema diferente: "alterado" (mesmo barema, editado depois) ou "outro" (barema de outro edital)
+    const barDif = !meta?.alocacoes || mesmoHash
+      ? null
+      : meta.baremaHash
+        ? procHash ? (mesmoId ? "alterado" : "outro") : null
+        : meta.baremaId && !mesmoId ? "outro" : null;
+    const sc = scoreRecords(barema, regs, {
+      onlyWithProof: Boolean(proc.soComprovante),
+      period,
+      revisoes: proc.revisoes?.[c.id] || null,
+      alocacoes: usarAloc ? meta.alocacoes : null,
+      modoAlocacao: usarAloc ? "alocado" : "auto",
+    });
     const grupos = {};
     for (const g of sc.groups) {
       if (!colMap.has(g.cat)) colMap.set(g.cat, { key: g.cat, name: g.name });
@@ -169,7 +158,7 @@ function pontuar(st, proc) {
     }
     const ajuste = Number(c.ajuste) || 0;
     const revisados = sc.items.filter((x) => x.revisado);
-    return { c, sc, regs, grupos, bruto: sc.totalCapped, ajuste, total: Math.max(0, sc.totalCapped + ajuste), revisados };
+    return { c, sc, regs, grupos, bruto: sc.totalCapped, ajuste, total: Math.max(0, sc.totalCapped + ajuste), revisados, alocadoPorCandidato: usarAloc, barDif, metaHash: meta?.baremaHash || null };
   });
   // colunas por grupo só quando o barema é organizado em grupos (ou nas tabelas da RN 114); sem
   // grupos, os subtotais seriam por categoria do currículo, que não fazem parte da tabela do edital
@@ -252,10 +241,16 @@ async function carregarRegistros(view, st, proc) {
   const faltam = proc.candidatos.filter((c) => !st.regs[c.id] && !st.loadingRegs.has(c.id));
   if (!faltam.length) return;
   faltam.forEach((c) => st.loadingRegs.add(c.id));
+  st.alocs ||= {};
   await Promise.all(
     faltam.map(async (c) => {
       try {
-        st.regs[c.id] = await api.bancaRegistros(proc.id, c.id);
+        const [regs, meta] = await Promise.all([
+          api.bancaRegistros(proc.id, c.id),
+          api.bancaAlocacao?.(proc.id, c.id).catch(() => null),
+        ]);
+        st.regs[c.id] = regs;
+        st.alocs[c.id] = meta || null;
       } catch (e) {
         st.regs[c.id] = {};
         c.erro = String(e);
@@ -305,6 +300,7 @@ function ctxCurriculo(view, st, proc) {
 
 export async function renderBancaTool(view) {
   const st = view.state;
+  st.view = view;
   st.regs ||= {};
   st.loadingRegs ||= new Set();
   st.open ||= new Set();
@@ -318,27 +314,35 @@ export async function renderBancaTool(view) {
   if (proc && st.cv) atualizarCurriculo(ctxCurriculo(view, st, proc));
 
   const tabs = [
+    ["processos", `📚 Processos (${st.cfg.processos.length})`],
     ["banca", "🏛️ Instituição e banca"],
     ["processo", "📋 Processo"],
     ["candidatos", `📥 Candidatos${proc ? ` (${proc.candidatos.length})` : ""}`],
     ["notas", "🧮 Itens de nota"],
     ["detalhe", "📊 Detalhamento das notas"],
     ["classificacao", "🏆 Classificação"],
+    ["graficos", "📈 Gráficos"],
     ["documentacao", "📄 Documentação"],
   ];
-  const procSel = st.cfg.processos.length
+  const procSel = st.renomeando && proc
+    ? `<input id="bc-proc-nome" class="form-input bc-proc-sel" value="${escapeHtml(proc.titulo || "")}" placeholder="Nome do processo" aria-label="Novo nome do processo"/>
+       <button type="button" class="btn btn-primary btn-sm" data-bc="ren-ok">Salvar</button>
+       <button type="button" class="btn btn-secondary btn-sm" data-bc="ren-cancel">Cancelar</button>`
+    : st.cfg.processos.length
     ? `<select id="bc-proc" class="form-select bc-proc-sel" aria-label="Processo">${st.cfg.processos
       .map((p) => `<option value="${p.id}" ${p.id === st.cfg.ativo ? "selected" : ""}>${escapeHtml(p.titulo || "Processo sem nome")}</option>`)
       .join("")}</select>`
     : "";
   let body = "";
   if (st.tab === "banca") body = abaBanca(st);
+  else if (st.tab === "processos") body = abaProcessos(st);
   else if (!proc) body = `<div class="bc-empty"><p>Nenhum processo ainda. Crie um processo (concurso, seleção, edital) para importar os currículos dos candidatos.</p>
       <button type="button" class="btn btn-primary" data-bc="novo-proc">➕ Criar processo</button></div>`;
   else if (st.tab === "processo") body = abaProcesso(st, proc);
   else if (st.tab === "notas") body = abaNotas(st, proc);
   else if (st.tab === "detalhe") body = abaDetalhamento(st, proc);
   else if (st.tab === "classificacao") body = abaClassificacao(st, proc);
+  else if (st.tab === "graficos") body = abaGraficos(st, proc, { classificar, fmtPts });
   else if (st.tab === "documentacao") body = abaDocumentacao(st, proc);
   else body = abaCandidatos(st, proc);
 
@@ -348,6 +352,7 @@ export async function renderBancaTool(view) {
     `<div class="bc-wrap">
       <div class="bc-top">
         ${procSel}
+        ${proc && !st.renomeando ? `<button type="button" class="btn btn-secondary btn-sm" data-bc="ren-proc" title="Mudar o nome deste processo">✏️ Renomear</button>` : ""}
         <button type="button" class="btn btn-secondary btn-sm" data-bc="novo-proc">➕ Novo processo</button>
         ${proc ? `<button type="button" class="btn btn-secondary btn-sm" data-bc="del-proc" title="Exclui o processo e os currículos importados nele">🗑️ Excluir processo</button>` : ""}
       </div>
@@ -380,6 +385,7 @@ function registrarSoltar(view, st, proc) {
 async function importarPacotes(view, st, proc, paths) {
   if (!proc || !paths?.length || st.importing) return;
   const erros = [];
+  const alterados = [];
   let ok = 0;
   for (const [i, path] of paths.entries()) {
     st.importing = `${i + 1} de ${paths.length}`;
@@ -387,6 +393,7 @@ async function importarPacotes(view, st, proc, paths) {
     try {
       const c = await api.bancaImportar(proc.id, path);
       proc.candidatos.push({ ...c, ajuste: 0, obs: "", ausente: false });
+      if (c.integridade === "alterado") alterados.push(c.nome);
       await salvar(st);
       ok++;
     } catch (e) {
@@ -396,10 +403,83 @@ async function importarPacotes(view, st, proc, paths) {
   st.importing = null;
   if (erros.length) showToast(`${ok} importado(s). Não importados:\n${erros.join("\n")}`, "error", 9000);
   else showToast(`${ok} currículo(s) importado(s).`, "success");
+  if (alterados.length) showToast(`⚠️ Pacote(s) alterado(s) depois de gerado(s): ${alterados.join(", ")}. O conteúdo não confere com o código de integridade; veja na aba Candidatos.`, "error", 12000);
   if (view.active === "banca") renderBancaTool(view);
 }
 
+/** Exclui o processo e os arquivos dos candidatos importados nele (pede confirmação). */
+async function excluirProcesso(st, id) {
+  const p = st.cfg.processos.find((x) => x.id === id);
+  if (!p) return false;
+  if (!window.confirm(`Excluir o processo "${p.titulo}" e os ${p.candidatos.length} currículo(s) importados nele? Os arquivos dos candidatos são apagados da pasta de dados.`)) return false;
+  try {
+    await api.bancaRemover(p.id);
+  } catch (e) {
+    showToast(`Erro ao apagar os arquivos: ${e}`, "error");
+  }
+  st.cfg.processos = st.cfg.processos.filter((x) => x.id !== p.id);
+  if (st.cfg.ativo === p.id) st.cfg.ativo = st.cfg.processos[0]?.id || null;
+  await salvar(st);
+  showToast("Processo excluído.", "success");
+  return true;
+}
+
+const dataBr = (iso) => (iso ? String(iso).slice(0, 10).split("-").reverse().join("/") : "");
+
 // ---------- abas ----------
+/** Lista de todos os processos, com datas, inscritos e situação. */
+function abaProcessos(st) {
+  const q = (st.procQ || "").trim().toLowerCase();
+  const todos = [...st.cfg.processos].sort((a, b) => String(b.criado || "").localeCompare(String(a.criado || "")));
+  const lista = todos.filter((p) => !q || [p.titulo, p.edital, p.portaria, st.baremas.find((b) => b.id === p.baremaId)?.name].some((x) => String(x || "").toLowerCase().includes(q)));
+  const linha = (p) => {
+    const barema = st.baremas.find((b) => b.id === p.baremaId);
+    const h = hashDoBarema(st, barema);
+    const aus = p.candidatos.filter((c) => c.ausente).length;
+    const pres = p.candidatos.length - aus;
+    const rev = p.candidatos.filter((c) => c.revisado && !c.ausente).length;
+    const pend = pendentesRevisao(p).length;
+    const ruins = p.candidatos.filter((c) => !c.ausente && ["alterado", "divergente"].includes(situacaoPacote(c))).length;
+    const [cls, sit] = !p.candidatos.length
+      ? ["", "Sem candidatos"]
+      : pend
+        ? ["warn", `Em avaliação · ${pend} pendente(s)`]
+        : ["ok", "Pronto para a ata"];
+    const periodo = p.de || p.ate ? `${p.de || "…"}–${p.ate || "…"}` : "todos os anos";
+    return `<tr class="${p.id === st.cfg.ativo ? "bc-pr-ativo" : ""}">
+      <td><button type="button" class="bc-nome" data-pr-abrir="${p.id}" title="Abrir o processo">${escapeHtml(p.titulo || "Processo sem nome")}</button>
+        ${p.edital ? `<div class="pd-meta">${escapeHtml(p.edital)}</div>` : ""}</td>
+      <td>${barema ? `${escapeHtml(barema.name)}${h ? `<div class="pd-meta mono">${hashCurto(h)}</div>` : ""}` : `<span class="bc-err">barema não encontrado</span>`}</td>
+      <td>${escapeHtml(periodo)}</td>
+      <td>${p.data ? `${escapeHtml(dataBr(p.data))}${p.hora ? ` <small class="muted">${escapeHtml(p.hora)}</small>` : ""}` : `<span class="muted">—</span>`}</td>
+      <td class="num">${p.candidatos.length}</td>
+      <td class="num">${aus || `<span class="muted">0</span>`}</td>
+      <td class="num">${pres ? `${rev}/${pres}` : `<span class="muted">—</span>`}</td>
+      <td>${p.criado ? escapeHtml(dataBr(p.criado)) : `<span class="muted">—</span>`}</td>
+      <td><span class="bc-pr-sit ${cls}">${sit}</span>${ruins ? `<div class="bc-err">⚠️ ${ruins} pacote(s) com problema</div>` : ""}</td>
+      <td class="bc-acoes">
+        <button type="button" class="btn btn-primary btn-sm" data-pr-abrir="${p.id}" title="Abrir os candidatos do processo">📂 Abrir</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-pr-editar="${p.id}" title="Editar os dados do processo">✏️</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-pr-dup="${p.id}" title="Duplicar a configuração (sem os candidatos)">⧉</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-pr-del="${p.id}" title="Excluir o processo e os currículos importados nele">🗑️</button>
+      </td>
+    </tr>`;
+  };
+  return `<div class="ql-step">
+    <div class="bc-row bc-pr-top">
+      <input id="bc-pr-q" class="form-input" type="search" placeholder="Buscar por nome, edital, portaria ou barema" value="${escapeHtml(st.procQ || "")}"/>
+      <button type="button" class="btn btn-primary btn-sm" data-bc="novo-proc">➕ Novo processo</button>
+    </div>
+    ${todos.length
+      ? lista.length
+        ? `<div class="tl-table"><table class="data-table bc-table bc-procs">
+            <thead><tr><th>Processo</th><th>Barema</th><th>Período</th><th>Sessão</th><th class="num">Inscritos</th><th class="num">Ausentes</th><th class="num" title="Currículos revisados / candidatos presentes">Revisados</th><th>Criado em</th><th>Situação</th><th class="bc-acoes"></th></tr></thead>
+            <tbody>${lista.map(linha).join("")}</tbody></table></div>`
+        : `<p class="muted">Nenhum processo corresponde à busca.</p>`
+      : `<div class="bc-empty"><p>Nenhum processo ainda. Crie um processo (concurso, seleção, edital) para importar os currículos dos candidatos.</p></div>`}
+  </div>`;
+}
+
 function abaBanca(st) {
   const i = st.cfg.inst;
   const campo = (k, label, ph = "", w = "") => `<label class="rb-field ${w}"><span>${label}</span><input class="form-input" data-inst="${k}" value="${escapeHtml(i[k] || "")}" placeholder="${escapeHtml(ph)}"/></label>`;
@@ -442,9 +522,13 @@ function abaProcesso(st, p) {
       <label class="rb-field"><span>Nome do processo</span><input class="form-input" data-p="titulo" value="${v("titulo")}" placeholder="Processo seletivo do Mestrado 2026/1"/></label>
       <label class="rb-field"><span>Edital</span><input class="form-input" data-p="edital" value="${v("edital")}" placeholder="Edital nº 05/2026/PPGA"/></label>
       <label class="rb-field"><span>Designação da banca</span><input class="form-input" data-p="portaria" value="${v("portaria")}" placeholder="Portaria nº 123/2026/CCA"/></label>
-      <label class="rb-field"><span>Barema</span><select class="form-select" data-p="baremaId">${st.baremas
+      <label class="rb-field"><span>Barema</span><div class="bc-row"><select class="form-select" data-p="baremaId">${st.baremas
         .map((b) => `<option value="${escapeHtml(b.id)}" ${b.id === p.baremaId ? "selected" : ""}>${escapeHtml(b.name)}</option>`)
-        .join("")}</select></label>
+        .join("")}</select><button type="button" class="btn btn-secondary btn-sm" data-bc="exp-barema" title="Exporta o barema em .json para divulgar no edital aos candidatos">📤 Exportar .json</button></div></label>
+      ${(() => {
+        const h = hashDoBarema(st, st.baremas.find((b) => b.id === p.baremaId));
+        return h ? `<p class="bc-hash">Código do barema: <b class="mono">${hashCurto(h)}</b> <small class="muted">· divulgue no edital junto com o .json; o candidato vê o mesmo código ao montar a inscrição e a banca é avisada se ele usar outra versão do barema.</small></p>` : "";
+      })()}
       <p class="bc-hint">Crie ou ajuste o barema do edital em Ferramentas › <b>Cadastro de baremas</b>.</p>
       <div class="bc-row">
         <label class="rb-field sm"><span>Período: de (ano)</span><input class="form-input" type="number" data-p="de" value="${v("de")}" placeholder="todos"/></label>
@@ -480,7 +564,7 @@ function abaCandidatos(st, proc) {
   const nArt = (l) => (l.regs?.producoes || []).filter((r) => r.metricas).length;
   const lista = proc.candidatos.length
     ? `<div class="tl-table"><table class="data-table bc-table bc-cands">
-        <thead><tr><th class="bc-cand">Candidato</th><th class="num">Registros</th><th class="num">Comprovantes</th><th class="num">Artigos</th><th class="num">Pontuação</th><th>Situação</th><th class="bc-acoes"></th></tr></thead>
+        <thead><tr><th class="bc-cand">Candidato</th><th class="num">Registros</th><th class="num">Comprovantes</th><th class="num">Artigos</th><th class="num">Pontuação</th><th>Situação</th><th>Revisão do currículo</th><th class="bc-acoes"></th></tr></thead>
         <tbody>${linhas
           .map((l) => {
             const c = l.c;
@@ -488,12 +572,15 @@ function abaCandidatos(st, proc) {
               <td class="bc-cand"><b>${escapeHtml(c.nome)}</b>
                 <div class="pd-meta">${escapeHtml(c.arquivo)}${c.criado ? ` · ${escapeHtml(c.criado)}` : ""}</div>
                 ${c.obs ? `<div class="bc-hint" title="${escapeHtml(c.obs)}">💬 ${escapeHtml(c.obs.length > 80 ? `${c.obs.slice(0, 79)}…` : c.obs)}</div>` : ""}
-                ${c.erro ? `<div class="bc-err">${escapeHtml(c.erro)}</div>` : ""}</td>
+                ${c.erro ? `<div class="bc-err">${escapeHtml(c.erro)}</div>` : ""}
+                ${seloPacote(c)}
+                ${l.barDif ? `<div class="bc-warn bc-bardif" title="Código do barema usado pelo candidato: ${escapeHtml(hashCurto(l.metaHash) || "—")}">${l.barDif === "alterado" ? "⚠️ O barema do processo mudou depois que o candidato montou a inscrição; a alocação dele foi mantida. Confira os itens." : `⚠️ O candidato usou outro barema${l.metaHash ? ` (código ${escapeHtml(hashCurto(l.metaHash))})` : ""}; a pontuação foi feita automaticamente pelo barema do processo.`}</div>` : ""}</td>
               <td class="num">${c.registros}</td>
               <td class="num">${c.arquivos}</td>
               <td class="num">${l.carregando ? "…" : nArt(l)}</td>
               <td class="num bc-total">${l.carregando ? "…" : c.ausente ? "—" : fmtPts(l.total)}</td>
-              <td>${c.ausente ? `<span class="bc-tag aus">ausente / desclassificado</span>` : `${Number(c.ajuste) ? `<span class="bc-tag">ajuste ${c.ajuste > 0 ? "+" : ""}${fmtPts(c.ajuste)}</span> ` : ""}${l.revisados?.length ? `<span class="bc-tag rev">${l.revisados.length} nota(s) revisada(s)</span>` : ""}${!Number(c.ajuste) && !l.revisados?.length ? `<span class="bc-tag ok">avaliado</span>` : ""}`}</td>
+              <td>${c.ausente ? `<span class="bc-tag aus">ausente / desclassificado</span>` : `${Number(c.ajuste) ? `<span class="bc-tag">ajuste ${c.ajuste > 0 ? "+" : ""}${fmtPts(c.ajuste)}</span> ` : ""}${l.revisados?.length ? `<span class="bc-tag rev">${l.revisados.length} nota(s) revisada(s)</span>` : ""}${!Number(c.ajuste) && !l.revisados?.length ? `<span class="muted">—</span>` : ""}`}</td>
+              <td>${seletorRevisao(c)}${c.revisado && c.revisadoEm ? `<div class="pd-meta">em ${escapeHtml(c.revisadoEm.split("-").reverse().join("/"))}</div>` : ""}</td>
               <td class="bc-acoes">
                 <button type="button" class="btn btn-primary btn-sm" data-ir-cand="${c.id}" ${l.carregando ? "disabled" : ""}>🔍 Detalhar currículo</button>
                 ${c.pdf ? `<button type="button" class="btn btn-secondary btn-sm" data-pdf="${c.id}" title="Abrir o PDF do currículo enviado pelo candidato">📄 PDF</button>` : ""}
@@ -504,6 +591,12 @@ function abaCandidatos(st, proc) {
         <p class="bc-hint">Em <b>Detalhar currículo</b>: todos os registros separados pelos itens do barema, os comprovantes, as métricas das revistas dos artigos (Qualis, percentil, CiteScore, fator de impacto) e a revisão das notas.</p>`
     : "";
   const compacto = proc.candidatos.length > 0;
+  const pend = pendentesRevisao(proc);
+  const avisoRevisao = pend.length
+    ? `<div class="bc-warn">⚠️ ${pend.length} currículo(s) ainda sem revisão: ${escapeHtml(pend.map((c) => c.nome).join(", "))}. A ata só é emitida quando todos os candidatos estiverem com o currículo <b>revisado</b> ou marcados como <b>ausentes</b>.</div>`
+    : proc.candidatos.length
+      ? `<p class="bc-hint">✅ Todos os currículos revisados (ou candidatos ausentes).</p>`
+      : "";
   return `<div class="ql-step">
     <button type="button" class="bc-drop ${st.importing ? "busy" : ""} ${compacto ? "compact" : ""}" data-bc="importar" ${st.importing ? "disabled" : ""}>
       <span class="bc-drop-ic">${st.importing ? '<span class="spinner"></span>' : "📦"}</span>
@@ -512,6 +605,7 @@ function abaCandidatos(st, proc) {
       <small>O candidato gera o pacote em Ferramentas › Concursos & Bancas › <b>Exportar currículo para inscrição</b>.</small>`}
     </button>
     ${lista}
+    ${avisoRevisao}
   </div>`;
 }
 
@@ -657,7 +751,8 @@ function abaDocumentacao(st, proc) {
   const membros = (proc.membros || []).map((id) => st.cfg.membros.find((m) => m.id === id)).filter(Boolean);
   const inst = st.cfg.inst;
   const check = (ok, txt, tab) => `<li class="${ok ? "ok" : "no"}">${ok ? "✓" : "!"} ${txt}${!ok && tab ? ` <button type="button" class="rb-link" data-bc-tab="${tab}">corrigir</button>` : ""}</li>`;
-  const pronto = barema && membros.length && proc.candidatos.length && proc.data;
+  const pend = pendentesRevisao(proc);
+  const pronto = barema && membros.length && proc.candidatos.length && proc.data && !pend.length;
   return `<div class="bc-grid2">
     <section class="ql-step">
       <h4>✅ Conferência</h4>
@@ -666,7 +761,18 @@ function abaDocumentacao(st, proc) {
         ${check(membros.length > 0, `Banca com ${membros.length} membro(s)${membros.length ? `: ${escapeHtml(membros.map((m) => m.nome).join(", "))}` : ""}`, "processo")}
         ${check(Boolean(barema), `Barema: ${escapeHtml(barema?.name || "—")}`, "processo")}
         ${check(Boolean(proc.data), `Data da sessão: ${proc.data ? escapeHtml(proc.data.split("-").reverse().join("/")) : "—"}${proc.hora ? ` às ${escapeHtml(proc.hora)}` : ""}`, "processo")}
-        ${check(proc.candidatos.length > 0, `${proc.candidatos.length} candidato(s) avaliado(s)`, "candidatos")}
+        ${check(proc.candidatos.length > 0, `${proc.candidatos.length} candidato(s) inscrito(s)`, "candidatos")}
+        ${(() => {
+          const pres = proc.candidatos.filter((c) => !c.ausente);
+          if (!pres.length) return "";
+          const sit = pres.map((c) => [c, situacaoPacote(c)]);
+          const ruins = sit.filter(([, s]) => s === "alterado" || s === "divergente");
+          const conf = sit.filter(([, s]) => s === "conferido").length;
+          const ok = sit.filter(([, s]) => s === "ok").length;
+          const sem = sit.filter(([, s]) => s === "sem_selo").length;
+          return check(!ruins.length, ruins.length ? `${ruins.length} pacote(s) com problema de integridade: ${escapeHtml(ruins.map(([c]) => c.nome).join(", "))}` : `Pacotes: ${[conf && `${conf} com código conferido`, ok && `${ok} íntegro(s) sem código informado`, sem && `${sem} sem código (versão anterior)`].filter(Boolean).join(" · ")}`, "candidatos");
+        })()}
+        ${proc.candidatos.length ? check(!pend.length, pend.length ? `${pend.length} currículo(s) sem revisão: ${escapeHtml(pend.map((c) => c.nome).join(", "))}` : `Currículos revisados: ${proc.candidatos.filter((c) => c.revisado && !c.ausente).length}${proc.candidatos.some((c) => c.ausente) ? ` · ausentes: ${proc.candidatos.filter((c) => c.ausente).length}` : ""}`, "candidatos") : ""}
         ${(() => {
           const cl = classificar(st, proc);
           if (!cl.temItens) return "";
@@ -706,14 +812,14 @@ function colunasDetalhe(barema, linhas, porGrupo, vazias) {
     for (const r of barema.rules) {
       const k = chaveDe(r);
       // critérios com o mesmo código: o rótulo do primeiro, sem o complemento da categoria
-      if (!cols.has(k)) cols.set(k, { key: k, cod: r.item || "", nome: String(r.label).replace(/\s*\((Eventos|Educa[^)]*|[^)]*Projetos|[^)]*Produ[^)]*)\)\s*$/i, "") });
+      if (!cols.has(k)) cols.set(k, { key: k, cod: r.item || "", nome: labelSemCodigo(r.label, r.item).replace(/\s*\((Eventos|Educa[^)]*|[^)]*Projetos|[^)]*Produ[^)]*)\)\s*$/i, "") });
     }
   }
   // critérios que só aparecem na pontuação (ex.: atividades anteriores ao período)
   for (const l of linhas) {
     for (const b of l.sc?.byRule || []) {
       const k = chaveDe(b.rule);
-      if (b.items.length && !cols.has(k)) cols.set(k, { key: k, cod: porGrupo ? "" : b.rule.item || "", nome: porGrupo ? "Outros" : b.rule.label });
+      if (b.items.length && !cols.has(k)) cols.set(k, { key: k, cod: porGrupo ? "" : b.rule.item || "", nome: porGrupo ? "Outros" : labelSemCodigo(b.rule.label, b.rule.item) });
     }
   }
   const usadas = new Set(linhas.flatMap((l) => (l.sc?.byRule || []).filter((b) => b.items.length).map((b) => chaveDe(b.rule))));
@@ -823,6 +929,36 @@ function bind(view, st, proc) {
       rerender();
     })
   );
+  // renomear o processo (o nome também pode ser mudado na aba Processo)
+  o.querySelector('[data-bc="ren-proc"]')?.addEventListener("click", () => {
+    st.renomeando = true;
+    rerender();
+    const i = o.querySelector("#bc-proc-nome");
+    i?.focus();
+    i?.select?.();
+  });
+  const fimRenomear = (gravar) => {
+    const i = o.querySelector("#bc-proc-nome");
+    const p = procAtivo(st);
+    if (gravar && p && i) {
+      const nome = i.value.trim();
+      if (!nome) return showToast("Informe o nome do processo.", "error");
+      p.titulo = nome;
+      salvar(st);
+      showToast("Processo renomeado.", "success");
+    }
+    st.renomeando = false;
+    rerender();
+  };
+  o.querySelector('[data-bc="ren-ok"]')?.addEventListener("click", () => fimRenomear(true));
+  o.querySelector('[data-bc="ren-cancel"]')?.addEventListener("click", () => fimRenomear(false));
+  o.querySelector("#bc-proc-nome")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") fimRenomear(true);
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      fimRenomear(false);
+    }
+  });
   o.querySelector("#bc-proc")?.addEventListener("change", (e) => {
     st.cfg.ativo = e.target.value;
     salvar(st);
@@ -856,16 +992,45 @@ function bind(view, st, proc) {
     })
   );
   o.querySelector('[data-bc="del-proc"]')?.addEventListener("click", async () => {
-    if (!window.confirm(`Excluir o processo "${proc.titulo}" e os ${proc.candidatos.length} currículo(s) importados nele? Os arquivos dos candidatos são apagados da pasta de dados.`)) return;
-    try {
-      await api.bancaRemover(proc.id);
-    } catch (e) {
-      showToast(`Erro ao apagar os arquivos: ${e}`, "error");
-    }
-    st.cfg.processos = st.cfg.processos.filter((p) => p.id !== proc.id);
-    st.cfg.ativo = st.cfg.processos[0]?.id || null;
-    await salvar(st);
+    if (await excluirProcesso(st, proc.id)) rerender();
+  });
+
+  // aba Processos
+  const irPara = (id, tab) => {
+    st.cfg.ativo = id;
+    st.tab = tab;
+    salvar(st);
     rerender();
+  };
+  o.querySelectorAll("[data-pr-abrir]").forEach((b) => b.addEventListener("click", () => irPara(b.dataset.prAbrir, "candidatos")));
+  o.querySelectorAll("[data-pr-editar]").forEach((b) => b.addEventListener("click", () => irPara(b.dataset.prEditar, "processo")));
+  o.querySelectorAll("[data-pr-dup]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const orig = st.cfg.processos.find((p) => p.id === b.dataset.prDup);
+      if (!orig) return;
+      // a configuração vai junto; candidatos, notas e revisões, não
+      const { candidatos: _c, notas: _n, revisoes: _r, ...conf } = JSON.parse(JSON.stringify(orig));
+      const p = { ...conf, id: `p${Date.now().toString(36)}`, titulo: `${orig.titulo || "Processo"} (cópia)`, candidatos: [], obs: "", criado: new Date().toISOString() };
+      st.cfg.processos.push(p);
+      st.cfg.ativo = p.id;
+      salvar(st);
+      showToast("Processo duplicado (sem os candidatos).", "success");
+      rerender();
+    })
+  );
+  o.querySelectorAll("[data-pr-del]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      if (await excluirProcesso(st, b.dataset.prDel)) rerender();
+    })
+  );
+  o.querySelector("#bc-pr-q")?.addEventListener("input", (e) => {
+    st.procQ = e.target.value;
+    rerender();
+    const i = view.el.querySelector("#bc-pr-q");
+    if (i) {
+      i.focus();
+      i.setSelectionRange(i.value.length, i.value.length);
+    }
   });
 
   // instituição e membros
@@ -1057,6 +1222,9 @@ function bind(view, st, proc) {
       rerender();
     })
   );
+  // a linha do candidato aberto fica fixa logo abaixo do cabeçalho (cuja altura varia com o texto)
+  const dt = o.querySelector(".bc-dt");
+  if (dt?.tHead) dt.style.setProperty("--dt-head", `${dt.tHead.offsetHeight}px`);
   o.querySelectorAll("[data-dt-modo]").forEach((b) =>
     b.addEventListener("click", () => {
       st.detGrupo = b.dataset.dtModo === "grupo";
@@ -1068,6 +1236,31 @@ function bind(view, st, proc) {
     st.detVazias = e.target.checked;
     rerender();
   });
+  o.querySelectorAll("[data-cod-inf]").forEach((i) =>
+    i.addEventListener("change", () => {
+      const c = proc.candidatos.find((x) => x.id === i.dataset.codInf);
+      if (!c) return;
+      c.codigoInformado = i.value.trim();
+      salvar(st);
+      rerender();
+      if (c.codigoInformado) {
+        const ok = hashConfere(c.codigoInformado, c.codigo);
+        showToast(ok ? `Código de ${c.nome} conferido.` : `O código informado não confere com o pacote de ${c.nome}.`, ok ? "success" : "error", ok ? 3000 : 8000);
+      }
+    })
+  );
+  o.querySelectorAll("[data-cst]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const [cid, estado] = b.dataset.cst.split("|");
+      const c = proc.candidatos.find((x) => x.id === cid);
+      if (!c) return;
+      c.ausente = estado === "ausente";
+      c.revisado = estado === "revisado";
+      c.revisadoEm = c.revisado ? hoje() : null;
+      salvar(st);
+      rerender();
+    })
+  );
   o.querySelectorAll("[data-aj]").forEach((i) =>
     i.addEventListener("change", () => {
       const c = proc.candidatos.find((x) => x.id === i.dataset.aj);
@@ -1083,6 +1276,18 @@ function bind(view, st, proc) {
   o.querySelectorAll('[data-bc="xlsx"]').forEach((b) => b.addEventListener("click", () => exportarPlanilha(st, proc)));
   o.querySelector('[data-bc="ata"]')?.addEventListener("click", () => gerarAta(st, proc));
   o.querySelector('[data-bc="ata-previa"]')?.addEventListener("click", () => gerarAta(st, proc, view));
+  o.querySelector('[data-bc="exp-barema"]')?.addEventListener("click", async () => {
+    const b = st.baremas.find((x) => x.id === proc?.baremaId);
+    if (!b) return showToast("Escolha um barema primeiro.", "error");
+    const hash = await hashBarema(b);
+    const blob = new Blob([JSON.stringify({ ...b, hash }, null, 2)], { type: "application/json;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `Barema_${slug(b.name)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  });
+  if (st.tab === "graficos" && proc) bindGraficos(o, st, proc, { classificar, rerender });
 }
 
 async function exportarPlanilha(st, proc) {
@@ -1154,6 +1359,12 @@ async function exportarPlanilha(st, proc) {
 
 /** Gera a ata; com `view`, abre a prévia no visualizador em vez de salvar. */
 async function gerarAta(st, proc, view = null) {
+  // nenhuma ata sem a revisão de todos os currículos dos candidatos presentes
+  const pend = pendentesRevisao(proc);
+  if (pend.length) {
+    showToast(`A ata não pode ser emitida: ${pend.length} currículo(s) ainda sem revisão (${pend.map((c) => c.nome).join(", ")}). Marque cada candidato como “Revisado” ou “Ausente” na aba Candidatos.`, "error", 9000);
+    return;
+  }
   const cl = classificar(st, proc);
   const { barema, colunas, linhas, comNota } = cl;
   if (cl.temItens && cl.faltam && !view && !window.confirm(`Faltam ${cl.faltam} nota(s) nos itens de nota; elas contam como zero na nota final. Gerar a ata mesmo assim?`)) return;
@@ -1187,6 +1398,7 @@ async function gerarAta(st, proc, view = null) {
         detalhe: (l.sc?.groups || []).map((g) => ({ name: g.name, pts: g.pts, rules: g.rules.map((r) => ({ label: r.label, qtd: r.qtd, pts: r.pts })) })),
       })),
       anexo: proc.anexo !== false,
+      pacotes: proc.candidatos.some((c) => c.codigo) ? linhas.map((l) => ({ nome: l.c.nome, codigo: l.c.codigo || "", situacao: situacaoPacote(l.c) })) : [],
       final: cl.temItens
         ? {
           itens: cl.itens.map((i) => ({ nome: i.nome, peso: Number(i.peso) || 0, tipo: i.tipo, modo: i.modo || "avaliadores" })),

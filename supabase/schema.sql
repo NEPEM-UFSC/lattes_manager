@@ -6,7 +6,8 @@
 -- Segurança: o app leva embutida a chave pública ("anon"). Com ela, só é possível chamar a
 -- função registrar_uso(). A tabela não pode ser lida, alterada nem apagada por essa chave
 -- (RLS ligado, sem políticas, e sem permissões na tabela). Você vê os dados no painel
--- (Table Editor), que usa o acesso de administrador.
+-- (Table Editor), que usa o acesso de administrador. A chave também chama
+-- estatisticas_publicas(), que devolve só totais (painel Sobre › Usuários).
 
 create table if not exists public.usuarios (
   id_instalacao uuid primary key,
@@ -29,6 +30,17 @@ create index if not exists usuarios_ultimo_uso_idx on public.usuarios (ultimo_us
 
 alter table public.usuarios enable row level security;
 revoke all on table public.usuarios from anon, authenticated;
+
+-- Dias de uso: uma linha por instalação por dia (preenchida por registrar_uso). Mesma proteção
+-- da tabela usuarios: a chave pública não lê nem grava aqui diretamente.
+create table if not exists public.uso_diario (
+  dia           date not null,
+  id_instalacao uuid not null,
+  primary key (dia, id_instalacao)
+);
+
+alter table public.uso_diario enable row level security;
+revoke all on table public.uso_diario from anon, authenticated;
 
 -- Grava o cadastro na primeira vez e, nas seguintes, atualiza os dados, a versão do app,
 -- o último uso e o número de aberturas.
@@ -85,11 +97,75 @@ begin
     sistema    = excluded.sistema,
     ultimo_uso = now(),
     aberturas  = u.aberturas + 1;
+
+  -- uma linha por instalação por dia de uso (para ativos por dia e por mês)
+  insert into public.uso_diario (dia, id_instalacao)
+  values ((now() at time zone 'America/Sao_Paulo')::date, p_id)
+  on conflict do nothing;
 end;
 $$;
 
 revoke all on function public.registrar_uso(uuid, text, text, text, text, text, double precision, double precision, text, text) from public;
 grant execute on function public.registrar_uso(uuid, text, text, text, text, text, double precision, double precision, text, text) to anon;
+
+-- Estatísticas públicas para o painel Sobre › Usuários do app. Devolve só números agregados:
+-- nenhum nome, e-mail, cidade ou coordenada sai daqui. Estados e países com menos de 3 usuários
+-- vêm com n = null (o app mostra "1–2"), para que ninguém seja identificado pela localização.
+-- Cidades (por_cidade, com a coordenada do município no IBGE) só aparecem com 2 ou mais usuários.
+create or replace function public.estatisticas_publicas()
+returns json
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  with
+    hoje as (select (now() at time zone 'America/Sao_Paulo')::date as d),
+    u as (
+      select *,
+             (primeiro_uso at time zone 'America/Sao_Paulo')::date as dia_cad,
+             lower(coalesce(pais, '')) in ('brasil', 'brazil') as br
+      from usuarios
+    )
+  select json_build_object(
+    'total',        (select count(*) from u),
+    'ativos_hoje',  (select count(*) from u, hoje where (ultimo_uso at time zone 'America/Sao_Paulo')::date = hoje.d),
+    'ativos_7d',    (select count(*) from u where ultimo_uso > now() - interval '7 days'),
+    'ativos_30d',   (select count(*) from u where ultimo_uso > now() - interval '30 days'),
+    'novos_hoje',   (select count(*) from u, hoje where dia_cad = hoje.d),
+    'novos_7d',     (select count(*) from u where primeiro_uso > now() - interval '7 days'),
+    'novos_30d',    (select count(*) from u where primeiro_uso > now() - interval '30 days'),
+    'aberturas',    (select coalesce(sum(aberturas), 0) from u),
+    'n_estados',    (select count(distinct estado) from u where br and estado is not null),
+    'n_paises',     (select count(distinct lower(pais)) from u where pais is not null),
+    'n_cidades',    (select count(distinct (lower(pais), lower(coalesce(estado, '')), lower(cidade))) from u where cidade is not null),
+    'por_estado',   (select coalesce(json_agg(json_build_object('uf', estado, 'n', case when n >= 3 then n end) order by n desc), '[]')
+                       from (select upper(estado) as estado, count(*) as n from u where br and estado is not null group by 1) t),
+    'por_pais',     (select coalesce(json_agg(json_build_object('pais', pais, 'n', case when n >= 3 then n end) order by n desc), '[]')
+                       from (select min(case when br then 'Brasil' else pais end) as pais, count(*) as n
+                             from u where pais is not null group by lower(case when br then 'Brasil' else pais end)) t),
+    'por_cidade',   (select coalesce(json_agg(json_build_object('cidade', cidade, 'uf', uf, 'lat', lat, 'lon', lon, 'n', n) order by n desc), '[]')
+                       from (select min(cidade) as cidade, upper(estado) as uf,
+                                    round(avg(lat)::numeric, 3) as lat, round(avg(lon)::numeric, 3) as lon, count(*) as n
+                             from u where br and cidade is not null and estado is not null and lat is not null and lon is not null
+                             group by lower(cidade), upper(estado)
+                             having count(*) >= 2) t),
+    'por_versao',   (select coalesce(json_agg(json_build_object('versao', versao_app, 'n', n) order by n desc), '[]')
+                       from (select coalesce(versao_app, '?') as versao_app, count(*) as n from u group by 1) t),
+    'por_sistema',  (select coalesce(json_agg(json_build_object('sistema', s, 'n', n) order by n desc), '[]')
+                       from (select coalesce(split_part(sistema, ' ', 1), '?') as s, count(*) as n from u group by 1) t),
+    'novos_por_mes', (select coalesce(json_agg(json_build_object('mes', mes, 'n', n) order by mes), '[]')
+                       from (select to_char(date_trunc('month', dia_cad), 'YYYY-MM') as mes, count(*) as n
+                             from u where primeiro_uso > now() - interval '24 months' group by 1) t),
+    'ativos_por_dia', (select coalesce(json_agg(json_build_object('dia', dia, 'n', n) order by dia), '[]')
+                       from (select dia, count(*) as n from uso_diario, hoje
+                             where dia > hoje.d - 60 group by dia) t),
+    'atualizado_em', now()
+  );
+$$;
+
+revoke all on function public.estatisticas_publicas() from public;
+grant execute on function public.estatisticas_publicas() to anon;
 
 -- Consultas úteis (rode no SQL Editor):
 --   select versao_app, count(*) from usuarios group by 1 order by 1 desc;           -- por versão

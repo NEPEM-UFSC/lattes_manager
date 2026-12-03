@@ -2,6 +2,27 @@
 
 import { maskSensitiveHtml } from "./privacy.js";
 
+/**
+ * Autores de uma produção como lista de nomes. A coluna guarda JSON ([{nome, citacao?,
+ * lattes_id?}], como o XML do Lattes), mas aceita também texto "Nome; Nome".
+ */
+export function autoresLista(v) {
+  if (Array.isArray(v)) return v.map((a) => (typeof a === "string" ? a : a?.nome || "")).filter(Boolean);
+  const t = String(v || "").trim();
+  if (!t) return [];
+  if (t.startsWith("[")) {
+    try {
+      return autoresLista(JSON.parse(t));
+    } catch {
+      // texto comum
+    }
+  }
+  return t.split(/[;\n]/).map((x) => x.trim()).filter(Boolean);
+}
+
+/** Autores como texto para o formulário ("Nome; Nome"). */
+export const autoresTexto = (v) => autoresLista(v).join("; ");
+
 export function escapeHtml(str) {
   if (str == null) return "";
   return String(str)
@@ -164,8 +185,32 @@ export function renderLog(log) {
   return `<span class="log-cell">${date}${xml}</span>`;
 }
 
+/**
+ * Link que comprova o registro quando não há arquivo: o campo URL ou um DOI/endereço no
+ * identificador. Devolve o endereço (DOI vira https://doi.org/...) ou null.
+ */
+export function linkComprovante(r) {
+  const url = String(r?.url || "").trim();
+  if (url) return /^https?:\/\//i.test(url) ? url : `https://${url.replace(/^\/+/, "")}`;
+  const id = String(r?.identifier || "").trim();
+  if (/^https?:\/\//i.test(id)) return id;
+  const doi = id.replace(/^(doi:\s*|https?:\/\/(dx\.)?doi\.org\/)/i, "");
+  if (/^10\.\d{4,9}\/\S+$/.test(doi)) return `https://doi.org/${doi}`;
+  return null;
+}
+
+/** O registro tem arquivo anexado? */
+export const temArquivo = (r) => Boolean((r?.path && String(r.path).trim()) || (Array.isArray(r?.attachments) && r.attachments.length));
+
+/** O registro tem comprovante: arquivo anexado ou link (URL, DOI). */
+export const temComprovante = (r) => temArquivo(r) || Boolean(linkComprovante(r));
+
 export function renderFileBadge(record) {
   if (!record.path || !record.path.trim()) {
+    const link = linkComprovante(record);
+    if (link) {
+      return `<a class="badge-file-present badge-file-url" href="${escapeHtml(link)}" title="Comprovante por link: ${escapeHtml(link)} (abre no navegador)">🔗 <span>Link</span></a>`;
+    }
     return `<button type="button" class="badge-file-missing badge-file-link" data-action="link-proof" data-id="${record.id}" title="Sem comprovante — clique para vincular a um existente">+ Vincular</button>`;
   }
   const count = record.attachments?.length || 1;
@@ -673,6 +718,7 @@ export const CATEGORY_SCHEMAS = {
       { name: "ano", label: "Ano de Publicação", type: "number", required: true, placeholder: "2024", width: "half" },
       { name: "tipo", label: "Tipo de Produção", type: "tipo_select", required: true, width: "half" },
       { name: "titulo", label: "Título do Trabalho", type: "textarea", required: true, placeholder: "Ex: Safety-Critical Systems in Rust", width: "full" },
+      { name: "autores", label: "Autores", type: "autores", required: false, placeholder: "Nome Sobrenome; Nome Sobrenome; … (na ordem da publicação)", width: "full" },
       { name: "journal", label: "Periódico / Livro / Evento", type: "text", required: false, placeholder: "Ex: IEEE Transactions on Software Engineering", width: "half" },
       { name: "identifier", label: "DOI", type: "doi", required: false, placeholder: "10.xxxx/…", width: "half" },
       {

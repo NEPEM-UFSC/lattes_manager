@@ -11,6 +11,7 @@ pub async fn export_inscricao(
     app: tauri::AppHandle,
     path: String,
     pdf_path: Option<String>,
+    meta_json: Option<String>,
 ) -> Result<crate::backup::BackupResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::{Emitter, Manager};
@@ -64,6 +65,14 @@ pub async fn export_inscricao(
                 .map(|m| m.len())
                 .unwrap_or(res.bytes);
         }
+        if let Some(meta) = meta_json.filter(|m| !m.trim().is_empty()) {
+            crate::banca::anexar_meta(&dest, &meta)?;
+        }
+        // selo por último: cobre o banco, os comprovantes, o PDF e a alocação
+        res.codigo = Some(crate::banca::selar(&dest)?);
+        res.bytes = std::fs::metadata(&dest)
+            .map(|m| m.len())
+            .unwrap_or(res.bytes);
         Ok(res)
     })
     .await
@@ -108,6 +117,15 @@ pub fn banca_registros(
     candidato: String,
 ) -> Result<std::collections::HashMap<String, Vec<crate::db::models::RecordDto>>, String> {
     crate::banca::registros(&state.root_dir, &processo, &candidato)
+}
+
+#[tauri::command(async)]
+pub fn banca_alocacao(
+    state: tauri::State<'_, AppState>,
+    processo: String,
+    candidato: String,
+) -> Result<Option<serde_json::Value>, String> {
+    crate::banca::ler_alocacao(&state.root_dir, &processo, &candidato)
 }
 
 #[tauri::command(async)]

@@ -304,6 +304,34 @@ export async function buildAta(c) {
     y -= 20;
   }
 
+  // ---------- conferência dos pacotes de inscrição (código de integridade) ----------
+  if (c.pacotes?.length) {
+    const SIT = {
+      conferido: "íntegro; confere com o código informado na inscrição",
+      ok: "íntegro",
+      alterado: "conteúdo alterado após a geração do pacote",
+      divergente: "difere do código informado na inscrição",
+      sem_selo: "pacote sem código (versão anterior do aplicativo)",
+    };
+    paragraph("Os pacotes de inscrição dos candidatos foram conferidos pelo código de integridade gerado pelo Lattes Manager, que muda com qualquer alteração no banco de dados, nos comprovantes ou no PDF do currículo, conforme o quadro a seguir.");
+    ensure(50);
+    text(page, "Conferência dos pacotes de inscrição", M, y, { font: F.bold, size: 10 });
+    y -= 10;
+    const cW = 96, nW = 190, sW = CW - cW - nW;
+    const linha = (a, b, s, bold) => {
+      ensure(18);
+      page.drawRectangle({ x: M, y: y - 16, width: CW, height: 16, borderColor: LINE, borderWidth: 0.5, ...(bold ? { color: SOFT } : {}) });
+      const f = bold ? F.bold : F.reg;
+      text(page, ellipsize(a, f, 8.2, nW - 10), M + 5, y - 11.5, { font: f, size: 8.2 });
+      text(page, ellipsize(b, F.bold, 8.2, cW - 10), M + nW + 5, y - 11.5, { font: F.bold, size: 8.2 });
+      text(page, ellipsize(s, f, 8.2, sW - 10), M + nW + cW + 5, y - 11.5, { font: f, size: 8.2 });
+      y -= 16;
+    };
+    linha("Candidato", "Código", "Situação", true);
+    for (const p of c.pacotes) linha(p.nome, p.codigo ? p.codigo.slice(0, 12).toUpperCase().match(/.{1,4}/g).join("-") : "—", SIT[p.situacao] || "—");
+    y -= 20;
+  }
+
   // ---------- observações ----------
   const obsCand = (c.linhas || []).filter((l) => (l.obs && l.obs.trim()) || Number(l.ajuste));
   // revisões da pontuação de itens pela banca

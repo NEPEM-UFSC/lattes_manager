@@ -320,6 +320,9 @@ function mockHandler(cmd, args = {}) {
     case "banca_remover":
       return null;
 
+    case "banca_alocacao":
+      return null;
+
     case "banca_metricas": {
       // métricas fictícias para os artigos de exemplo
       const arts = (mockState.records.producoes || []).filter((r) => /^artigo/i.test(r.tipo || ""));
@@ -330,6 +333,9 @@ function mockHandler(cmd, args = {}) {
       ];
       return Object.fromEntries(args.candidatos.map((c) => [c, Object.fromEntries(arts.map((r, i) => [r.id, base[i % base.length]]))]));
     }
+
+    case "extrair_autores":
+      return args.ids.map((id, i) => (i % 3 === 2 ? { id, autores: [], fonte: "", aviso: "autores não encontrados no texto do PDF" } : { id, autores: ["Maria Silva", "João Souza", "Tiago Olivoto"], fonte: i % 2 ? "pdf" : "crossref", aviso: null }));
 
     case "banca_citescore_fetch":
       return { consultadas: 3, encontradas: 2, nao_encontradas: 1, sem_percentil: false, erro: null };
@@ -363,6 +369,24 @@ function mockHandler(cmd, args = {}) {
 
     case "registrar_uso":
       return false;
+
+    case "estatisticas_usuarios": {
+      const hoje = new Date();
+      const mes = (k) => { const d = new Date(hoje.getFullYear(), hoje.getMonth() - k, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
+      const dia = (k) => new Date(hoje.getTime() - k * 864e5).toISOString().slice(0, 10);
+      return {
+        total: 412, ativos_hoje: 37, ativos_7d: 151, ativos_30d: 268, novos_hoje: 4, novos_7d: 23, novos_30d: 71, aberturas: 9832,
+        n_estados: 21, n_paises: 4, n_cidades: 118,
+        por_estado: [["SC", 96], ["RS", 61], ["PR", 48], ["SP", 44], ["MG", 31], ["RJ", 22], ["GO", 15], ["BA", 14], ["PE", 11], ["MT", 10], ["MS", 9], ["DF", 8], ["CE", 7], ["PA", 6], ["ES", 5], ["PB", 4], ["RN", 3], ["TO", null], ["AM", null], ["MA", null], ["PI", null]].map(([uf, n]) => ({ uf, n })),
+        por_cidade: [["Florianópolis", "SC", -27.595, -48.548, 41], ["Porto Alegre", "RS", -30.032, -51.23, 22], ["Curitiba", "PR", -25.42, -49.265, 17], ["São Paulo", "SP", -23.533, -46.64, 14], ["Chapecó", "SC", -27.1, -52.615, 9], ["Belo Horizonte", "MG", -19.912, -43.941, 9], ["Santa Maria", "RS", -29.684, -53.807, 7], ["Lavras", "MG", -21.245, -44.999, 5], ["Goiânia", "GO", -16.686, -49.264, 5], ["Salvador", "BA", -12.971, -38.501, 4], ["Recife", "PE", -8.047, -34.877, 3], ["Cuiabá", "MT", -15.601, -56.097, 3]].map(([cidade, uf, lat, lon, n]) => ({ cidade, uf, lat, lon, n })),
+        por_pais: [{ pais: "Brasil", n: 405 }, { pais: "Portugal", n: 4 }, { pais: "Argentina", n: null }, { pais: "Moçambique", n: null }],
+        por_versao: [{ versao: "1.4.0", n: 231 }, { versao: "1.3.2", n: 102 }, { versao: "1.3.0", n: 51 }, { versao: "1.2.1", n: 28 }],
+        por_sistema: [{ sistema: "windows", n: 351 }, { sistema: "macos", n: 49 }, { sistema: "linux", n: 12 }],
+        novos_por_mes: Array.from({ length: 12 }, (_, i) => ({ mes: mes(11 - i), n: [6, 9, 14, 11, 22, 30, 41, 28, 35, 52, 66, 71][i] })),
+        ativos_por_dia: Array.from({ length: 60 }, (_, i) => ({ dia: dia(59 - i), n: Math.round(22 + i * 0.25 + 9 * Math.sin(i / 1.2) ** 2) })),
+        atualizado_em: hoje.toISOString(),
+      };
+    }
 
     case "install_update":
       throw "Instalação indisponível no navegador (mock).";
@@ -756,6 +780,8 @@ export const api = {
   /** Salva e envia; devolve se o envio deu certo. */
   salvarCadastro: (dados) => invokeCommand("salvar_cadastro", { dados }),
   registrarUso: () => invokeCommand("registrar_uso"),
+  /** Totais de uso do app (sem dados pessoais) para Sobre › Usuários; null = sem servidor. */
+  estatisticasUsuarios: () => invokeCommand("estatisticas_usuarios"),
   onUpdateProgress: async (fn) => (window.__TAURI__?.event?.listen ? window.__TAURI__.event.listen("update-progress", (e) => fn(e.payload)) : () => { }),
   getProfilePhoto: () => invokeCommand("get_profile_photo"),
   pickProfilePhoto: () => invokeCommand("pick_profile_photo"),
@@ -772,6 +798,7 @@ export const api = {
   resolveDoi: (doi, download = true) => invokeCommand("resolve_doi", { doi, download }),
   findDoiByTitle: (titulo) => invokeCommand("find_doi_by_title", { titulo }),
   extractRecordDoi: (category, id) => invokeCommand("extract_record_doi", { category, id }),
+  extrairAutores: (ids, online = true) => invokeCommand("extrair_autores", { ids, online }),
   openUrl: (url) => invokeCommand("open_url", { url }),
   listCustomCategories: () => invokeCommand("list_custom_categories"),
   saveCustomCategory: (category) => invokeCommand("save_custom_category", { category }),
@@ -818,11 +845,12 @@ export const api = {
   pickBackupTarget: (includeFiles) => invokeCommand("pick_backup_target", { includeFiles }),
   createBackup: (path, includeFiles) => invokeCommand("create_backup", { path, includeFiles }),
   /** Pacote de inscrição em concurso: .zip com o banco e os comprovantes, com o nome do candidato. */
-  exportInscricao: (path, pdfPath = null) => invokeCommand("export_inscricao", { path, pdfPath }),
+  exportInscricao: (path, pdfPath = null, metaJson = null) => invokeCommand("export_inscricao", { path, pdfPath, metaJson }),
   /** Banca avaliadora: escolhe pacotes, importa (extrai na pasta de dados), lê registros e remove. */
   pickPacotes: () => invokeCommand("pick_pacotes"),
   bancaImportar: (processo, path) => invokeCommand("banca_importar", { processo, path }),
   bancaRegistros: (processo, candidato) => invokeCommand("banca_registros", { processo, candidato }),
+  bancaAlocacao: (processo, candidato) => invokeCommand("banca_alocacao", { processo, candidato }),
   bancaRemover: (processo, candidato = null) => invokeCommand("banca_remover", { processo, candidato }),
   bancaMetricas: (processo, candidatos) => invokeCommand("banca_metricas", { processo, candidatos }),
   bancaCitescoreFetch: (processo, candidatos, todos = false) => invokeCommand("banca_citescore_fetch", { processo, candidatos, todos }),

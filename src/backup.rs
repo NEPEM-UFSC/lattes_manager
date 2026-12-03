@@ -46,6 +46,9 @@ pub struct BackupResult {
     pub path: String,
     pub bytes: u64,
     pub files: usize,
+    /// Pacote de inscrição: código da inscrição (hash do selo, ver `banca::selar`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codigo: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -320,6 +323,7 @@ pub fn write_zip_with(
         path: dest.to_string_lossy().to_string(),
         bytes: std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0),
         files: files.len(),
+        codigo: None,
     })
 }
 

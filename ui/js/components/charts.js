@@ -1,7 +1,7 @@
 // Painel de Gráficos — SVG puro, animado, sem dependências externas
 
 import { api } from "../api.js";
-import { CATEGORY_SCHEMAS, escapeHtml, showToast } from "../utils.js";
+import { CATEGORY_SCHEMAS, escapeHtml, showToast, temComprovante } from "../utils.js";
 
 export const PALETTE = {
   dadosgerais: "#94a3b8",
@@ -83,7 +83,7 @@ export class ChartsView {
     const prods = recsOf("producoes");
     const artigos = prods.filter((r) => /artigo/i.test(r.tipo || ""));
     const allR = cats.flatMap(recsOf);
-    const withFile = allR.filter((r) => r.path).length;
+    const withFile = allR.filter((r) => temComprovante(r)).length;
     const perYear = {};
     for (const r of allR) perYear[r.ano] = (perYear[r.ano] || 0) + 1;
     const best = Object.entries(perYear).sort((a, b) => b[1] - a[1])[0];

@@ -4,13 +4,58 @@
 
 ### Ferramentas
 - Busca no topo da tela de Ferramentas: filtra por nome, descrição e seção enquanto você digita (sem diferenciar acentos, várias palavras), realça os termos encontrados e mostra quantas ferramentas correspondem; Enter abre a primeira e Esc limpa.
+- Banca avaliadora › Detalhar currículo: cada artigo mostra o DOI abaixo da revista (artigo / revista / DOI), clicável para abrir o artigo.
+
+### Concursos e bancas
+- **Código da inscrição**: o pacote de inscrição sai selado (hash SHA-256 de cada arquivo: banco, comprovantes, PDF do currículo e alocação no barema). Ao gerar, o candidato recebe o código (ex.: `A1B2-C3D4-E5F6`, com botão Copiar) para informar no formulário de inscrição; o último código fica guardado na tela.
+- Banca: ao importar, cada pacote é conferido com o selo. A aba Candidatos mostra ✅ íntegro / ⚠️ alterado (com os arquivos mexidos) / sem código (pacote de versão anterior). Há um campo para o **código informado na inscrição**, que acusa quando o pacote recebido não é o gerado. A ata ganha o quadro “Conferência dos pacotes de inscrição” e a lista de conferência avisa sobre pacotes com problema.
+- **Código do barema**: impressão digital do barema (só o que muda a pontuação; o nome não conta). Aparece na aba Processo (para divulgar no edital com o .json), no .json exportado e na tela de inscrição do candidato. A alocação feita pelo candidato passa a valer quando o código bate, mesmo com outro id. Quando o barema difere, a banca vê um aviso (barema alterado depois da inscrição ou outro barema) em vez de a alocação ser descartada sem aviso.
+- Nova aba **📚 Processos** na Banca avaliadora: todos os processos com barema (e código), período, data da sessão, inscritos, ausentes, revisados, data de criação e situação (sem candidatos / em avaliação / pronto para a ata), com busca e as ações Abrir, Editar, Duplicar (sem os candidatos) e Excluir.
+- Correção: o barema importado de um .json na inscrição era salvo sem identificador (todos no mesmo lugar, substituindo o anterior).
+
+### Sobre › Usuários
+- Nova aba **👥 Usuários** em Sobre. Mostra:
+  - cartões com o total de usuários, os ativos em 30 dias, 7 dias e hoje, os novos do dia, as aberturas do app e quantos estados, países e cidades o app já alcançou;
+  - mapa interativo do Brasil em escala contínua de cores, logarítmica, com o ranking dos estados nas mesmas cores ao lado. No tema claro, as cores vão de verde-claro a azul-escuro; no escuro, de roxo a amarelo;
+  - gráficos de novos usuários por mês e de usuários ativos por dia;
+  - distribuição por país, versão do app e sistema.
+- Bolhas das cidades com 2 ou mais usuários sobre o mapa, posicionadas na coordenada do município (IBGE) e com tamanho proporcional ao número de usuários. Cidades com só 1 usuário não aparecem como ponto, mas entram no total do estado. Há uma caixa para ligar e desligar as bolhas.
+- A aba usa toda a largura da tela, com mapa, ranking e gráficos lado a lado.
+- Só aparecem totais anônimos, sem nome, e-mail ou cidade de ninguém. Estados e países com menos de 3 usuários aparecem como "1–2".
+- Os dados ficam guardados por 10 minutos. Sem conexão, a aba mostra os últimos números baixados.
+- Servidor: tabela `uso_diario` (uma linha por instalação por dia de uso) e função `estatisticas_publicas()` em `supabase/schema.sql`. É preciso rodar o arquivo de novo no SQL Editor do Supabase.
+
+### Tabelas
+- A coluna das caixas de seleção fica fixa à esquerda ao rolar a tabela para os lados.
+
+### Link como comprovante
+- Registro sem arquivo, mas com link (campo URL, ou DOI/endereço no identificador), conta como **com comprovante** em todo o app: coluna Comprovante da tabela (selo “🔗 Link”, que abre no navegador), filtro Com/Sem comprovante, cobertura de comprovantes na tela inicial e na barra lateral, gráficos, Painel de pendências, baremas com “só itens com comprovante”, banca avaliadora e PDF de comprovantes (o item aparece com o selo “link”, clicável, em vez de “sem comprovante”).
+
+### Correções
+- Exportar currículo para inscrição (e os demais PDFs de comprovantes) falhava com “Maximum call stack size exceeded”.
+
+### Formatar currículo (RTF do Lattes) — nova ferramenta
+- Em Ferramentas › Utilitários: escolha o RTF gerado pela Plataforma Lattes (“Gerar RTF”, ou o mesmo arquivo regravado no Word) e gere o currículo em PDF num dos seis designs do Lattes Manager (Moderno, Clean, Acadêmico, Executivo, Editorial, Ofício), com capa, sumário clicável e numeração dos itens. Nada é importado para o banco: serve para o seu currículo ou o de outra pessoa.
+- As seções e os grupos vêm do próprio arquivo (títulos deduzidos pelo tamanho e negrito da fonte), então a ferramenta se adapta ao que cada currículo tiver: formação, atuação profissional (agrupada por instituição), projetos, produção bibliográfica e técnica por tipo, patentes, orientações (concluídas/em andamento), eventos, bancas etc. Nas referências, título, autores e veículo são separados.
+- Dá para marcar as seções que entram; dados pessoais (endereço, telefones, documentos) e os totais de produção começam desmarcados, e na capa entram só Lattes ID, ORCID e nome em citações. Opção para incluir as descrições longas de projetos.
+- **Salvar em Word (.docx)**: o mesmo currículo como documento editável (Word ou LibreOffice), com a fonte e a cor de destaque do design escolhido, capa, sumário automático (o Word pergunta se atualiza os campos ao abrir), seções e grupos como títulos, itens numerados como no PDF e rodapé com o número da página.
+- Totais de produção: cada linha da tabela do Lattes (“Artigos completos publicados em periódico……… 112”) vira um item (“Artigos completos publicados em periódico: 112”), agrupado em Produção bibliográfica, técnica, Orientações e Eventos.
+- O gerador de PDF ganhou um modo “currículo”: sem selos de comprovante, com textos de capa e sumário de currículo e mais linhas por item.
 
 ### Leitura de PDFs no cadastro de produções
 - **Certificados** (de apresentação de trabalho, pôster, palestra…) são reconhecidos: o título do trabalho, os autores, o evento, a modalidade (pôster/oral) e o ano do evento são lidos do texto do certificado, o tipo sugerido passa a ser “Trabalhos/palestras” (ou “Cursos”, para curso ministrado) e a Crossref não é consultada. Antes, o nome do evento virava o título e a busca na Crossref trazia um artigo qualquer com esse título.
+- **PDF sem DOI** (artigo de revista que não está na Crossref): título, revista, autores, ISSN e volume/número são inferidos pelo texto da 1ª página — o título é a linha com cara de título (de preferência em maiúsculas, antes do resumo, sem afiliações), a revista vem da citação sugerida ou do nome com “Journal/Revista/Annals…” que mais se repete, e os autores, das linhas logo abaixo do título, sem os números das afiliações. O título inferido também é usado para procurar o DOI na Crossref. O ISSN preenche o campo do formulário e permite sugerir o Qualis pela tabela oficial da CAPES.
+- **Campo Autores** nas produções (“Nome; Nome; …”, na ordem da publicação): preenchido ao anexar o PDF (Crossref, certificado ou texto da 1ª página) e editável. Fica no mesmo formato dos autores importados do XML do Lattes — quando os nomes não mudam, a forma de citação e o ID Lattes vindos do XML são mantidos —, então a Bibliometria, a Produção com discentes e o filtro “máximo de autores” dos baremas passam a enxergar também os autores digitados ou extraídos.
+- **👥 Extrair autores** (ações em lote da tabela de Produções): para as produções selecionadas com comprovante ou DOI, lê os autores (Crossref pelo DOI, opcional; texto do certificado; ou as linhas abaixo do título no PDF, usando o título do registro) e mostra tudo para revisão — com a fonte de cada lista, os autores atuais e o texto editável. Já vêm marcadas as produções sem autores; as que já tinham ficam desmarcadas. Grava só o que você confirmar.
+- Leitura de autores no PDF bem mais robusta (testada em 210 comprovantes de resumos e artigos): o título é localizado palavra a palavra, sem depender das quebras de linha, e os autores são lidos até o resumo ou a primeira afiliação. Passa a reconhecer: títulos em várias linhas (com linha em branco no meio ou última linha curta, “…HÁBITO DE / CRESCIMENTO DETERMINADO¹”), números de afiliação soltos em outra linha, autores sem vírgulas (“Daniel Hada Júnior¹ Carlos Assoni²”), formato ABNT (“CECCONELLO, Maicon Ismael¹” → “Maicon Ismael Cecconello”), nomes em maiúsculas (convertidos para “Nome Sobrenome”, com “da/de/dos” minúsculos) e certificados com “CERTIFICADO / DE APRESENTAÇÃO” em duas linhas ou “confere o presente certificado”. Não aceita mais como autor nomes de revistas, instituições, editores ou iniciais soltas; PDFs com fonte sem mapeamento de caracteres (texto ilegível) são avisados em vez de gerar nomes errados.
+- **Tipo pelo formato**, quando a Crossref não informa: em periódico (ou com 5 páginas ou mais e estrutura de artigo), “Artigos completos”; 2 a 4 páginas, “Resumos expandidos”; 1 página, “Resumos simples”. O painel diz de onde veio a sugestão.
 - Busca do DOI pelo título na Crossref mais rigorosa: o resultado só é aceito se algum sobrenome dos autores aparece no PDF e se o ano não difere mais de 2 anos do lido no arquivo.
 
 ### Baremas
 - Novo modelo pronto: **PPGRGV/UFSC – Seleção de Mestrado (Curriculum vitae)**, com os 17 itens da tabela do programa (itens “(ano)” contam por ano de atividade; o item 17 vale no máximo 1 ponto).
+- Novo modelo pronto: **PPGRGV/UFSC – Seleção de Doutorado (Anexo 6)**, com os grupos de Produção Científica, Formação na Graduação, Formação Complementar e Experiência Profissional.
+- Numeração automática dos itens dentro de cada grupo (`1.1`, `1.2`, …) em todos os baremas (editor, PDF e planilha Excel), opção **✏️ Renomear barema**, importação `.json` dinâmica (aceitando diferentes formatos/aliases) e cabeçalho/lista lateral fixos no Cadastro de baremas (rolando apenas o conteúdo).
+- Baremas sem grupos passam a pontuar e exibir seus itens unificados na ordem numérica do edital, sem dividir pelas classes do Lattes.
 - **Nota final entre candidatos**, configurável no barema: escala proporcional em que a maior pontuação recebe a nota máxima e a menor, a mínima (no PPGRGV, 10 e 7). Aparece na classificação, na planilha e na ata da Banca avaliadora.
 - **Cadastro de baremas** (Ferramentas): ferramenta própria, separada do Simulador, para criar e editar tabelas de pontuação de qualquer tipo (progressão, PQ, concursos, seleções, editais):
   - lista de modelos prontos e "Meus baremas", com novo, importar, duplicar, exportar JSON, PDF da tabela, excluir e restaurar o modelo original;
@@ -25,8 +70,10 @@
 - **Simulador de Pontuação** mais simples: escolhe o barema, o período e a meta e mostra o resultado; "📐 Editar este barema" abre o cadastro.
 
 ### Concursos e bancas avaliadoras (Ferramentas)
-- **Exportar currículo para inscrição:** gera um pacote .zip com os registros e todos os comprovantes, com o nome do candidato, para enviar na inscrição de um concurso ou processo seletivo. Opcionalmente (ativado por padrão) inclui o **PDF do currículo com os comprovantes** (`curriculo.pdf`), no design escolhido por último em Gerar comprovantes; na Banca avaliadora, a aba Candidatos tem o botão **📄 Abrir** para ler esse PDF.
+- **Exportar currículo para inscrição (vínculo orientado ao barema):** o candidato escolhe ou importa (`.json`) o barema do edital, agrupa/filtra seu currículo (com seleção individual, por grupo e em lote) e arrasta os registros/comprovantes diretamente para os itens colapsáveis do barema (com atalho **⚡ Sugerir alocação** e alerta visual de comprovante ausente, sem exibir pontuação ao candidato). O pacote `.zip` continua levando todo o banco, os comprovantes e o PDF opcional, acrescido do manifesto `inscricao_barema.json`.
 - **Banca avaliadora de currículos:**
+  - **aba 📈 Gráficos**: 4 gráficos comparativos em SVG com tooltips e filtros por candidato — **Radar** por tópico do barema (ou por etapa), **Composição da pontuação**, **Notas por etapa / Ranking** e **Perfil Qualis das produções**;
+  - **revisão direta a partir dos vínculos do candidato**: pacotes com `inscricao_barema.json` já chegam enquadrados nos itens indicados pelo candidato (pacotes antigos continuam usando o enquadramento automático), e a janela *Detalhar currículo* traz as ações **✕ Glosar (0 pts)** e **Enquadramento no barema** (mover registro para outro item), além do botão **📤 Exportar .json** na aba Processo e do modelo **🎓 Modelo PPGRGV Doutorado** em *Itens de nota*;
   - cadastro da instituição (nome, sigla, unidade, departamento, cidade) e dos membros (nome, documento como SIAPE ou portaria, e função);
   - processos (concurso, seleção, edital) com barema, período, opção de pontuar só itens com comprovante, data, hora e local da sessão, portaria de designação e os membros da banca;
   - importação de um ou vários pacotes de uma vez; cada currículo é pontuado pelo barema escolhido (os mesmos do Simulador de Pontuação);
@@ -42,6 +89,10 @@
     - nos **artigos**, a janela mostra as métricas da revista: Qualis (declarado pelo candidato, da tabela oficial da CAPES importada, ou definido pela banca), percentil e CiteScore (Scopus) e SJR, consultados com a chave da Elsevier pelo botão “Buscar CiteScore / percentil” (o resultado fica guardado e serve a todos os candidatos), e o **fator de impacto (JCR)**, digitado pela banca; o botão “FI de referência (OpenAlex)” traz a média de citações em 2 anos de cada revista (mesma conta do FI do JCR, sobre a base aberta da OpenAlex), que pode ser usada quando o FI não for informado. 🔎 em cada artigo busca a revista no JCR, no SCImago e no Sucupira. O Qualis e o FI definidos valem para a revista em todos os candidatos e processos;
     - **Detalhamento das notas** (nova aba): uma linha por candidato e uma coluna por item do barema (ou por grupo), com subtotal, ajuste da banca, total e nota do CV; clicar no nome expande todos os registros que compõem a nota, clicar numa célula mostra só os daquele item, e cada registro pode ter a nota editada;
     - **Classificação** passa a mostrar só a classificação final.
+    - com um comprovante aberto ao lado, a janela "Detalhar currículo" encolhe para a largura que sobra (em vez de ficar escondida por baixo do PDF); Esc fecha só o comprovante.
+  - botão **✏️ Renomear** ao lado do seletor de processos (Enter salva, Esc cancela).
+  - **revisão do currículo de cada candidato** (aba Candidatos e janela Detalhar currículo): Pendente / ✓ Revisado (com a data) / Ausente. A ata não é emitida (nem a prévia) enquanto algum candidato presente estiver com o currículo pendente; a conferência da Documentação mostra quem falta.
+  - o código do item do barema aparece uma vez só, mesmo quando o rótulo já começa com ele (“1. Trabalhos completos…”), no índice da janela Detalhar currículo e nas colunas do Detalhamento das notas.
   - no processo, escolha do Qualis usado nos artigos: o da tabela oficial da CAPES (padrão; sem ela, o declarado) ou o declarado pelo candidato.
 
 ### Gerar comprovantes em PDF

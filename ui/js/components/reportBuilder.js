@@ -60,7 +60,7 @@ export function linkOf(r) {
 }
 
 let libsPromise = null;
-function loadLibs() {
+export function loadLibs() {
   if (window.PDFLib && window.fontkit && window.qrcode) return Promise.resolve();
   const load = (src) =>
     new Promise((res, rej) => {
@@ -469,7 +469,8 @@ export class ReportBuilder {
     const sd = this.scoreData();
     const secs = this.sections(sd);
     const nItems = secs.reduce((a, s) => a + s.items.length, 0);
-    const nFiles = secs.reduce((a, s) => a + s.items.filter((i) => i.path).length, 0);
+    // com comprovante: arquivo anexado ou link (URL/DOI)
+    const nFiles = secs.reduce((a, s) => a + s.items.filter((i) => i.path || i.url).length, 0);
     const nLinks = secs.reduce((a, s) => a + s.items.filter((i) => i.url).length, 0);
     const nLinkSecs = secs.filter((s) => s.items.some((i) => i.url)).length;
     const f = this.form;

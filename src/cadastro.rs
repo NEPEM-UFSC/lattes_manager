@@ -180,6 +180,35 @@ fn enviar_dados(id: &str, c: &Cadastro, versao: &str) -> Result<(), String> {
     }
 }
 
+/// Estatísticas agregadas de uso (painel Sobre › Usuários): chama estatisticas_publicas no
+/// Supabase, que devolve só totais (nenhum nome, e-mail ou cidade). Ok(None) = sem servidor.
+pub fn estatisticas() -> Result<Option<serde_json::Value>, String> {
+    if SUPABASE_URL.is_empty() || SUPABASE_ANON_KEY.is_empty() {
+        return Ok(None);
+    }
+    let url = format!(
+        "{}/rest/v1/rpc/estatisticas_publicas",
+        SUPABASE_URL.trim_end_matches('/')
+    );
+    match ureq::post(&url)
+        .set("apikey", SUPABASE_ANON_KEY)
+        .set("Authorization", &format!("Bearer {}", SUPABASE_ANON_KEY))
+        .set("Content-Type", "application/json")
+        .timeout(std::time::Duration::from_secs(15))
+        .send_json(serde_json::json!({}))
+    {
+        Ok(r) => r
+            .into_json::<serde_json::Value>()
+            .map(Some)
+            .map_err(|e| format!("Resposta inválida do servidor: {}", e)),
+        Err(ureq::Error::Status(404, _)) => {
+            Err("O servidor ainda não tem as estatísticas (rode o supabase/schema.sql atualizado).".into())
+        }
+        Err(ureq::Error::Status(code, _)) => Err(format!("O servidor respondeu com erro HTTP {}.", code)),
+        Err(e) => Err(format!("Sem conexão com o servidor: {}", e)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

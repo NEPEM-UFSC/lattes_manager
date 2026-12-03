@@ -4,6 +4,7 @@ import { api } from "../api.js";
 import { escapeHtml } from "../utils.js";
 import { updater } from "./updater.js";
 import { cadastro } from "./cadastro.js";
+import { renderUsuarios, USUARIOS_TITULO, USUARIOS_DESCRICAO } from "./usuariosPainel.js";
 
 const FEATURES = [
   ["🗂️", "Cadastro organizado", "10 categorias do currículo + categorias suas, com comprovantes salvos em subpastas numeradas e nomes padronizados."],
@@ -31,6 +32,19 @@ export class AboutView {
     const year = new Date().getFullYear();
     this.el.innerHTML = `
       <div class="ab-wrap">
+        <div class="ab-abas-linha">
+          <nav class="seg ab-abas" role="tablist">
+            <button type="button" role="tab" data-aba="sobre">ℹ️ Sobre</button>
+            <button type="button" role="tab" data-aba="usuarios">👥 Usuários</button>
+          </nav>
+          <div class="ab-abas-info" data-so="usuarios" hidden>
+            <h3>${escapeHtml(USUARIOS_TITULO)}</h3>
+            <p class="muted">${escapeHtml(USUARIOS_DESCRICAO)}</p>
+          </div>
+          <div class="ab-abas-acoes us-acoes" data-so="usuarios" hidden></div>
+        </div>
+        <div class="ab-pane us-painel" data-pane="usuarios" hidden></div>
+        <div class="ab-pane" data-pane="sobre">
         <section class="ab-hero">
           <div class="ab-orb a"></div><div class="ab-orb b"></div>
           <div class="ab-hero-main">
@@ -90,11 +104,30 @@ export class AboutView {
 
         <section class="ab-card ab-privacy">
           <b>🔒 Privacidade</b>
-          <p>Os registros e comprovantes ficam apenas no seu computador. A internet só é usada quando você resolve um DOI ou lê metadados de um PDF — e nesses casos apenas o DOI ou o título do trabalho é enviado à Crossref/OpenAlex. Ao abrir, o app consulta o GitHub para saber se há versão nova; isso pode ser desligado acima. O cadastro (nome, e-mail, cidade, versão do app e sistema) é enviado ao servidor do projeto a cada abertura, só para sabermos quem usa o app; nada do currículo nem dos comprovantes sai do computador.</p>
+          <p>Os registros e comprovantes ficam apenas no seu computador. A internet só é usada quando você resolve um DOI ou lê metadados de um PDF — e nesses casos apenas o DOI ou o título do trabalho é enviado à Crossref/OpenAlex. Ao abrir, o app consulta o GitHub para saber se há versão nova; isso pode ser desligado acima. O cadastro (nome, e-mail, cidade, versão do app e sistema) é enviado ao servidor do projeto a cada abertura, só para sabermos quem usa o app (em Sobre › Usuários aparecem apenas totais anônimos); nada do currículo nem dos comprovantes sai do computador.</p>
         </section>
 
+        </div>
         <footer class="ab-foot">© ${year} Prof. Dr. Tiago Olivoto — LEMGAD/NEPEM/UFSC · Lattes Manager v${escapeHtml(version)}</footer>
       </div>`;
+    const abrirAba = (aba) => {
+      this.aba = aba;
+      this.el.querySelectorAll(".ab-abas [data-aba]").forEach((b) => {
+        const on = b.dataset.aba === aba;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-selected", String(on));
+      });
+      this.el.querySelectorAll(".ab-pane").forEach((p) => (p.hidden = p.dataset.pane !== aba));
+      this.el.querySelector(".ab-wrap")?.classList.toggle("ab-wrap-largo", aba === "usuarios");
+      this.el.querySelectorAll("[data-so]").forEach((n) => (n.hidden = n.dataset.so !== aba));
+      const painel = this.el.querySelector('[data-pane="usuarios"]');
+      if (aba === "usuarios" && !painel.dataset.carregado) {
+        painel.dataset.carregado = "1";
+        renderUsuarios(painel, false, this.el.querySelector(".ab-abas-acoes"));
+      }
+    };
+    this.el.querySelectorAll(".ab-abas [data-aba]").forEach((b) => b.addEventListener("click", () => abrirAba(b.dataset.aba)));
+    abrirAba(this.aba || "sobre");
     const btn = this.el.querySelector("#ab-check-update");
     btn?.addEventListener("click", async () => {
       btn.disabled = true;

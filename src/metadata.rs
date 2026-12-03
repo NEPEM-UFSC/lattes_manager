@@ -244,6 +244,8 @@ pub fn extract_local_with_text(bytes: &[u8]) -> Result<(PdfMetadata, String), St
     md.ano = guess_year(&p1);
     if p1.trim().is_empty() {
         md.avisos.push("O PDF não tem texto selecionável (pode ser digitalizado); só os metadados embutidos foram lidos.".into());
+    } else if texto_ilegivel(&p1) {
+        md.avisos.push("O texto do PDF não pode ser lido (fonte sem mapeamento de caracteres); preencha os campos à mão.".into());
     }
     Ok((md, p1))
 }
@@ -258,20 +260,169 @@ fn uma_linha(t: &str) -> String {
 
 /// O documento é um certificado/declaração (de apresentação, participação...)?
 pub fn eh_certificado(page1: &str) -> bool {
-    let f = crate::db::fold(&page1.chars().take(3000).collect::<String>());
-    [
-        "certificamos",
-        "certifico",
-        "certificado de",
-        "declaramos",
-        "declaro que",
-        "atestamos",
-        "certificate of",
-        "this is to certify",
-        "we certify",
-    ]
-    .iter()
-    .any(|k| f.contains(k))
+    // numa linha só: "CERTIFICADO\nDE APRESENTAÇÃO" também conta
+    let f = crate::db::fold(&uma_linha(&page1.chars().take(3000).collect::<String>()));
+    let inicio: String = f.chars().take(400).collect();
+    inicio.contains("certificado")
+        || inicio.contains("certificate")
+        || inicio.contains("declaracao")
+        || [
+            "certificamos",
+            "certifico",
+            "certificado de",
+            "presente certificado",
+            "confere o certificado",
+            "declaramos",
+            "declaro que",
+            "atestamos",
+            "certificate of",
+            "this is to certify",
+            "we certify",
+        ]
+        .iter()
+        .any(|k| f.contains(k))
+}
+
+/// "MAICON ISMAEL CECCONELLO" → "Maicon Ismael Cecconello" (nomes em maiúsculas).
+fn nome_proprio(n: &str) -> String {
+    // quase tudo em maiúsculas (o extrator às vezes rebaixa as acentuadas: "FLáVIO JOSé")
+    let letras: Vec<char> = n.chars().filter(|c| c.is_alphabetic()).collect();
+    let maius = letras.iter().filter(|c| c.is_uppercase()).count();
+    if letras.len() >= 4 && maius * 10 >= letras.len() * 7 {
+        title_case_pt(n)
+    } else {
+        n.to_string()
+    }
+}
+
+/// Palavras que não aparecem em nomes de pessoas (revistas, instituições, seções, editoras).
+const NAO_NOME: &[&str] = &[
+    "journal",
+    "revista",
+    "research",
+    "review",
+    "editor",
+    "editora",
+    "editorial",
+    "academic",
+    "program",
+    "programa",
+    "graduate",
+    "group",
+    "grupo",
+    "university",
+    "universidade",
+    "department",
+    "departamento",
+    "institute",
+    "instituto",
+    "faculty",
+    "faculdade",
+    "school",
+    "college",
+    "center",
+    "centre",
+    "centro",
+    "laboratory",
+    "laboratorio",
+    "society",
+    "sociedade",
+    "association",
+    "associacao",
+    "article",
+    "artigo",
+    "biotechnology",
+    "breeding",
+    "science",
+    "sciences",
+    "ciencia",
+    "ciencias",
+    "rural",
+    "agricultural",
+    "agriculture",
+    "agronomy",
+    "agronomia",
+    "llc",
+    "inc",
+    "ltd",
+    "ltda",
+    "press",
+    "publisher",
+    "congress",
+    "congresso",
+    "simposio",
+    "symposium",
+    "reuniao",
+    "meeting",
+    "anais",
+    "proceedings",
+    "abstract",
+    "resumo",
+    "keywords",
+    "received",
+    "accepted",
+    "published",
+    "copyright",
+    "license",
+    "licenca",
+    "open",
+    "access",
+    "volume",
+    "issue",
+    "pages",
+];
+
+/// Tira palavras em MAIÚSCULAS do começo de um nome escrito em caixa normal (resto do título
+/// grudado: "PEPINEIRO Tiago Olivoto" → "Tiago Olivoto").
+fn sem_cauda_maiuscula(n: &str) -> String {
+    let w: Vec<&str> = n.split_whitespace().collect();
+    let caixa_alta =
+        |x: &str| x.chars().filter(|c| c.is_alphabetic()).count() >= 2 && maiusculas_ou_curta(x);
+    let mistas = w
+        .iter()
+        .filter(|x| !caixa_alta(x) && !PARTICULAS.contains(&crate::db::fold(x).as_str()))
+        .count();
+    if mistas < 2 {
+        return n.to_string();
+    }
+    let k = w.iter().take_while(|x| caixa_alta(x)).count();
+    w[k..].join(" ")
+}
+
+/// Nome de pessoa plausível: 2 a 8 palavras com inicial maiúscula (partículas à parte), sem
+/// iniciais soltas ("K N") e sem terminar em partícula.
+fn parece_nome(n: &str, max: usize) -> bool {
+    if n.contains(':')
+        || n.split_whitespace()
+            .any(|x| NAO_NOME.contains(&norm_palavra(x).as_str()))
+    {
+        return false;
+    }
+    let w: Vec<&str> = n.split_whitespace().collect();
+    let ult = w.last().map(|x| crate::db::fold(x)).unwrap_or_default();
+    let grandes: Vec<&&str> = w
+        .iter()
+        .filter(|x| !PARTICULAS.contains(&crate::db::fold(x).as_str()))
+        .collect();
+    (2..=max).contains(&w.len())
+        && !PARTICULAS.contains(&ult.as_str())
+        && grandes.len() >= 2
+        && grandes
+            .iter()
+            .all(|x| x.chars().next().is_some_and(char::is_uppercase))
+        && grandes
+            .iter()
+            .filter(|x| x.chars().filter(|c| c.is_alphabetic()).count() >= 3)
+            .count()
+            >= 2
+}
+
+/// Texto que o extrator não conseguiu decodificar (fonte sem mapeamento de caracteres):
+/// a maioria das "palavras" tem um caractere só.
+pub fn texto_ilegivel(t: &str) -> bool {
+    let toks: Vec<&str> = t.split_whitespace().take(400).collect();
+    toks.len() >= 40
+        && toks.iter().filter(|w| w.chars().count() == 1).count() * 10 >= toks.len() * 5
 }
 
 /// Dados de um certificado de apresentação de trabalho: título, autores, evento, modalidade.
@@ -301,7 +452,7 @@ pub fn ler_certificado(texto: &str) -> Certificado {
             // autores
             Regex::new(r"(?i)(?:de\s+autoria\s+de|de\s+autoria\s+d[oa]s?|dos\s+autores|das\s+autoras|autores\s*:|autoria\s*:|authored\s+by|\bby)\s*(.{3,700}?)\s*,?\s+(?:foi|was|e\s+apresentad|apresentad)").unwrap(),
             // evento (com a modalidade opcional antes: "na categoria pôster na 69ª Reunião...")
-            Regex::new(r"(?i)(?:apresentad[oa]s?|presented)\s+(?:(?:na|em|in\s+the)\s+(?:categoria|modalidade|forma|category|format)\s+(?:de\s+)?([\wÀ-ÿ]+(?:\s+oral)?)\s+)?(?:na|no|nas|nos|durante\s+(?:a|o)|at\s+the|in\s+the)\s+(.{8,400}?)(?:,\s*|\s+)(?:realizad|ocorrid|held|que\s+ocorreu|no\s+per[íi]odo|nos\s+dias|de\s+\d{1,2}\s+a\s+\d|em\s+\d{1,2}\s+de\s|em\s+\p{Lu}[\wÀ-ÿ]+\s*[/-]\s*\p{Lu}{2}\b)").unwrap(),
+            Regex::new(r"(?i)(?:apresentad[oa]s?|presented)\s+(?:(?:na|em|in\s+the)\s+(?:categoria|modalidade|forma|category|format)\s+(?:de\s+)?([\wÀ-ÿ]+(?:\s+oral)?)\s+)?(?:na|no|nas|nos|durante\s+(?:a|o)|at\s+the|in\s+the)\s+(.{8,400}?)(?:,\s*|\s+)(?:realizad|ocorrid|held|que\s+ocorreu|na\s+forma\s+de|sob\s+a\s+forma|na\s+modalidade|no\s+per[íi]odo|nos\s+dias|de\s+\d{1,2}\s+a\s+\d|em\s+\d{1,2}\s+de\s|em\s+\p{Lu}[\wÀ-ÿ]+\s*[/-]\s*\p{Lu}{2}\b)").unwrap(),
             // modalidade em qualquer lugar
             Regex::new(r"(?i)\b(p[ôo]ster|painel|banner|apresenta[çc][ãa]o\s+oral|comunica[çc][ãa]o\s+oral|oral\s+presentation|forma\s+oral|modalidade\s+oral)\b").unwrap(),
             // título entre aspas (alternativa)
@@ -323,10 +474,8 @@ pub fn ler_certificado(texto: &str) -> Certificado {
             .flat_map(|p| p.split(" e ").map(str::to_string).collect::<Vec<_>>())
             .flat_map(|p| p.split(" and ").map(str::to_string).collect::<Vec<_>>())
             .map(|n| limpa_frase(&n))
-            .filter(|n| {
-                let w = n.split_whitespace().count();
-                (2..=8).contains(&w) && n.chars().next().is_some_and(char::is_uppercase)
-            })
+            .filter(|n| parece_nome(n, 8))
+            .map(|n| nome_proprio(&n))
             .collect();
     }
     if let Some(m) = r[2].captures(&t) {
@@ -368,6 +517,655 @@ fn tipo_certificado(texto: &str, options: &[String]) -> Option<String> {
             .find(|o| crate::db::fold(o).contains(p))
             .cloned()
     })
+}
+
+// ---------------------------------------------------------------------------
+// Inferência pelo texto da 1ª página (PDF sem DOI e fora da Crossref)
+// ---------------------------------------------------------------------------
+
+/// Partículas que podem aparecer em minúsculas dentro de nomes próprios e de títulos.
+const PARTICULAS: &[&str] = &[
+    "de", "da", "do", "dos", "das", "e", "del", "van", "von", "der", "di", "du", "la", "le", "of",
+    "and", "the", "in", "on", "for", "em", "na", "no", "para", "a", "o", "y",
+];
+
+/// Termos que indicam que a linha não é o título (afiliação, cabeçalho, seção, licença...).
+const NAO_TITULO: &[&str] = &[
+    "universi",
+    "departament",
+    "department",
+    "faculdade",
+    "faculty",
+    "institut",
+    "school of",
+    "college",
+    "centro de",
+    "center",
+    "centre",
+    "laborator",
+    "embrapa",
+    "@",
+    "http",
+    "www.",
+    "e-mail",
+    "email",
+    "copyright",
+    "©",
+    "received",
+    "accepted",
+    "recebido",
+    "aceito",
+    "publicado",
+    "published",
+    "keywords",
+    "key words",
+    "palavras-chave",
+    "abstract",
+    "resumo",
+    "issn",
+    "doi",
+    "available online",
+    "corresponding",
+    "autor correspondente",
+    "citation",
+    "como citar",
+    "article history",
+    "article info",
+    "journal",
+    "revista",
+    "vol.",
+    "volume",
+    "issue",
+    "brazil",
+    "brasil",
+    "licen",
+    "creative commons",
+    "review article",
+    "research article",
+    "original article",
+    "artigo original",
+    "artigo cientifico",
+    "introduction",
+    "introducao",
+    "et al",
+    "pp.",
+    "páginas",
+];
+
+fn palavras_alfa(l: &str) -> Vec<&str> {
+    l.split_whitespace()
+        .filter(|w| w.chars().any(char::is_alphabetic))
+        .collect()
+}
+
+/// Linha "de corpo de texto" (justificada, com espaços duplos entre as palavras).
+fn eh_corpo(l: &str) -> bool {
+    l.trim().matches("  ").count() >= 3
+}
+
+fn maiusculas(l: &str) -> bool {
+    let letras: Vec<char> = l.chars().filter(|c| c.is_alphabetic()).collect();
+    letras.len() >= 8 && letras.iter().filter(|c| c.is_uppercase()).count() * 10 >= letras.len() * 9
+}
+
+/// Título provável: a linha (ou duas seguidas) com cara de título, de preferência em
+/// maiúsculas e antes do resumo. Linhas cortadas pelo extrator ("...OF PRE") cedem lugar à
+/// versão completa que aparece adiante.
+pub fn inferir_titulo(p1: &str) -> Option<String> {
+    let linhas: Vec<&str> = p1.lines().map(str::trim).collect();
+    let fim_cabecalho = linhas
+        .iter()
+        .position(|l| {
+            let f = crate::db::fold(l);
+            f.starts_with("abstract")
+                || f.starts_with("resumo")
+                || f.contains("article info")
+                || f.starts_with("introduc")
+        })
+        .unwrap_or(linhas.len());
+    // linha de autores sem vírgulas: vários nomes com o número da afiliação grudado
+    // ("Daniel Fumio Hada Júnior1 Carlos Eduardo Assoni2")
+    let com_afiliacoes = |l: &str| {
+        l.split_whitespace()
+            .filter(|w| {
+                let mut c = w.chars().rev();
+                c.next()
+                    .is_some_and(|x| x.is_ascii_digit() || "¹²³⁴⁵⁶⁷⁸⁹*".contains(x))
+                    && w.chars().any(char::is_alphabetic)
+            })
+            .count()
+            >= 2
+    };
+    // `min`: palavras mínimas (a continuação de um título pode ter uma palavra só)
+    let aceita = |l: &str, min: usize, letras: usize| {
+        let f = crate::db::fold(l);
+        let w = palavras_alfa(l).len();
+        (min..=35).contains(&w)
+            && l.chars().filter(|c| c.is_alphabetic()).count() >= letras
+            && !NAO_TITULO.iter().any(|k| f.contains(k))
+            && !eh_corpo(l)
+            && !com_afiliacoes(l)
+            && !l.starts_with(|c: char| c.is_ascii_digit() || c == '*' || c == '¹' || c == '²')
+            && l.matches(',').count() < 2
+            && !l.ends_with(',')
+    };
+    let ok = |l: &str| aceita(l, 3, 15);
+    // (texto, posição da 1ª aparição, maiúsculas)
+    let mut cands: Vec<(String, usize, bool)> = Vec::new();
+    let mut i = 0;
+    while i < linhas.len() {
+        let l = linhas[i];
+        if !ok(l) {
+            i += 1;
+            continue;
+        }
+        let mut t = l.to_string();
+        let caps = maiusculas(l);
+        // título em duas linhas: a seguinte no mesmo estilo; com uma linha em branco no meio,
+        // só se a continuação começa em minúscula ("…variância em" + "genótipos de…")
+        // (até 4 linhas no total)
+        let inicio = i;
+        for _ in 0..3 {
+            let Some(k) = (i + 1..linhas.len().min(i + 3)).find(|&k| !linhas[k].is_empty()) else {
+                break;
+            };
+            let n = linhas[k];
+            // linha em branco no meio: só se a continuação começa em minúscula ou se a linha
+            // termina em preposição/artigo ("…HÁBITO DE"), que não fecha um título
+            let termina_aberta = t
+                .split_whitespace()
+                .last()
+                .is_some_and(|w| PARTICULAS.contains(&crate::db::fold(w).as_str()));
+            let continua =
+                k == i + 1 || termina_aberta || n.chars().next().is_some_and(char::is_lowercase);
+            if continua
+                && aceita(n, 1, 3)
+                && (maiusculas(n) == caps || (caps && maiusculas_ou_curta(n)))
+                && (caps || !t.ends_with('.'))
+                && palavras_alfa(&t).len() + palavras_alfa(n).len() <= 35
+            {
+                t = format!("{} {}", t, n);
+                i = k;
+            } else {
+                break;
+            }
+        }
+        cands.push((t, inicio, caps));
+        i += 1;
+    }
+    // versão cortada → completa (mantém a posição da primeira)
+    let norm: Vec<String> = cands.iter().map(|c| normalize_title(&c.0)).collect();
+    let mut melhores: Vec<(String, usize, bool)> = Vec::new();
+    for (k, c) in cands.iter().enumerate() {
+        if norm.iter().enumerate().any(|(j, n)| {
+            j != k && n.len() > norm[k].len() && n.starts_with(&norm[k]) && norm[k].len() >= 10
+        }) {
+            continue;
+        }
+        let pos = cands
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| norm[k].starts_with(&norm[*j]) && norm[*j].len() >= 10)
+            .map(|(_, x)| x.1)
+            .min()
+            .unwrap_or(c.1);
+        if !melhores.iter().any(|m| normalize_title(&m.0) == norm[k]) {
+            melhores.push((c.0.clone(), pos, c.2));
+        }
+    }
+    melhores
+        .into_iter()
+        // depois do resumo, só um título repetido em maiúsculas (o texto corrido não conta)
+        .filter(|(_, pos, caps)| *pos < fim_cabecalho || *caps)
+        .map(|(t, pos, caps)| {
+            let w = palavras_alfa(&t).len() as f64;
+            // o título fica no alto da página: cada linha abaixo pesa contra (o texto corrido
+            // tem frases longas, mas vem depois do título e dos autores)
+            let nota = w.min(16.0)
+                + if caps { 6.0 } else { 0.0 }
+                + if pos < fim_cabecalho { 5.0 } else { 0.0 }
+                - pos as f64 * 0.4;
+            (t, nota)
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(t, _)| {
+            let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+            // número de nota de rodapé grudado no fim ("…DETERMINADO1")
+            static NOTA: OnceLock<Regex> = OnceLock::new();
+            NOTA.get_or_init(|| Regex::new(r"(\p{L})[0-9¹²³*]{1,2}$").unwrap())
+                .replace(&t, "$1")
+                .to_string()
+        })
+}
+
+/// Continuação em maiúsculas de um título em maiúsculas, mesmo curta ("DETERMINADO1").
+fn maiusculas_ou_curta(l: &str) -> bool {
+    let letras: Vec<char> = l.chars().filter(|c| c.is_alphabetic()).collect();
+    !letras.is_empty() && letras.iter().all(|c| c.is_uppercase())
+}
+
+/// Nome de revista com cara de nome próprio (palavras com inicial maiúscula).
+fn parece_revista(s: &str) -> bool {
+    let w = palavras_alfa(s);
+    if !(2..=12).contains(&w.len()) {
+        return false;
+    }
+    let f = crate::db::fold(s);
+    if f.contains("http") || f.contains("www") || f.contains('@') {
+        return false;
+    }
+    let grandes: Vec<&&str> = w
+        .iter()
+        .filter(|x| !PARTICULAS.contains(&crate::db::fold(x).as_str()))
+        .collect();
+    !grandes.is_empty()
+        && grandes
+            .iter()
+            .filter(|x| x.chars().next().is_some_and(char::is_uppercase))
+            .count()
+            * 10
+            >= grandes.len() * 8
+}
+
+/// Revista: a da citação sugerida ("...título”, Revista, v...") ou o nome com "Journal",
+/// "Revista", "Annals"... que mais aparece na página.
+pub fn inferir_revista(p1: &str) -> Option<String> {
+    static R: OnceLock<[Regex; 2]> = OnceLock::new();
+    let r = R.get_or_init(|| {
+        [
+            Regex::new(r#"[”"]\s*[,.]\s*([^,\n;]{5,100}?)\s*(?:,|\bv\.|\bvol\b|\n)"#).unwrap(),
+            Regex::new(r"(?i)\b((?:(?:international|brazilian|american|european|african|asian|indian|australian|canadian|chilean|mexican|argentinian|colombian|global|world)\s+)?(?:journal|revista|annals|anais|acta|archives|arquivos|bulletin|boletim|cadernos|semina|ci[êe]ncia|pesquisa|scientia|agronomy|crop|plant|euphytica|genetics|proceedings)\b[^\n,.;:“”\x22()\d]{3,90})").unwrap(),
+        ]
+    });
+    let t = p1.replace("\r", "");
+    if let Some(c) = r[0].captures(&t) {
+        let j = c[1].trim().to_string();
+        if parece_revista(&j) && !eh_corpo(&j) {
+            return Some(j);
+        }
+    }
+    let mut cont: Vec<(String, String, usize)> = Vec::new();
+    for c in r[1].captures_iter(&t) {
+        let j = c[1].split_whitespace().collect::<Vec<_>>().join(" ");
+        if !parece_revista(&j) {
+            continue;
+        }
+        let k = crate::db::fold(&j);
+        match cont.iter_mut().find(|x| x.0 == k) {
+            Some(x) => {
+                x.2 += 1;
+                // prefere a forma com iniciais maiúsculas à toda em maiúsculas
+                if maiusculas(&x.1) && !maiusculas(&j) {
+                    x.1 = j;
+                }
+            }
+            None => cont.push((k, j, 1)),
+        }
+    }
+    cont.into_iter().max_by_key(|x| x.2).map(|x| {
+        if maiusculas(&x.1) {
+            title_case_pt(&x.1)
+        } else {
+            x.1
+        }
+    })
+}
+
+/// "INTERNATIONAL JOURNAL OF CURRENT RESEARCH" → "International Journal of Current Research".
+fn title_case_pt(s: &str) -> String {
+    s.split_whitespace()
+        .enumerate()
+        .map(|(i, w)| {
+            let l = w.to_lowercase();
+            if i > 0 && PARTICULAS.contains(&crate::db::fold(&l).as_str()) {
+                l
+            } else {
+                let mut c = l.chars();
+                c.next()
+                    .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                    .unwrap_or_default()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Palavra normalizada para comparar o título com o texto (sem acento, só letras e números).
+fn norm_palavra(w: &str) -> String {
+    crate::db::fold(w)
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
+/// Começo de palavra que encerra o bloco de autores (resumo, afiliação, e-mail...).
+const FIM_AUTORES: &[&str] = &[
+    "resumo",
+    "abstract",
+    "summary",
+    "resumen",
+    "introduc",
+    "palavraschave",
+    "keywords",
+    "department",
+    "departamento",
+    "universidade",
+    "university",
+    "universidad",
+    "faculdade",
+    "faculty",
+    "instituto",
+    "institute",
+    "programa",
+    "laborator",
+    "embrapa",
+    "discente",
+    "docente",
+    "professor",
+    "doutorand",
+    "mestrand",
+    "graduand",
+    "posdoutorand",
+    "pesquisador",
+    "researcher",
+    "student",
+    "email",
+    "correspond",
+    "copyright",
+    "received",
+    "recebido",
+    "citation",
+    "articleinfo",
+    "articlehistory",
+];
+
+/// Autores: o trecho logo depois do título (localizado palavra a palavra, sem depender das
+/// quebras de linha), até o resumo ou a primeira afiliação, separado nos nomes e sem os
+/// números das afiliações ("Tiago Olivoto 1*, Carlos Eduardo Assoni 2" → dois nomes).
+/// Também lê depois de um título cortado pelo extrator ("REML / BLUP IN ANALYSIS OF PRE").
+pub fn inferir_autores(p1: &str, titulo: &str) -> Vec<String> {
+    static SEP: OnceLock<Regex> = OnceLock::new();
+    let sep = SEP.get_or_init(|| {
+        Regex::new(r"[,;*†‡§¹²³⁴⁵⁶⁷⁸⁹⁰0-9()\[\]]+|\s+and\s+|\s+e\s+|\s+&\s+").unwrap()
+    });
+    // palavras do texto (originais) e normalizadas, sem as vazias ("/", "–")
+    let toks: Vec<(&str, String)> = p1
+        .split_whitespace()
+        .map(|w| (w, norm_palavra(w)))
+        .filter(|(_, n)| !n.is_empty())
+        .collect();
+    let tit: Vec<String> = titulo
+        .split_whitespace()
+        .map(norm_palavra)
+        .filter(|n| !n.is_empty())
+        .collect();
+    if tit.len() < 3 || toks.is_empty() {
+        return Vec::new();
+    }
+    let minimo = tit.len().min(5);
+    // onde o título termina: cada aparição do começo do título (inteiro ou cortado)
+    let mut fins: Vec<usize> = Vec::new();
+    for i in 0..toks.len() {
+        let k = tit
+            .iter()
+            .zip(&toks[i..])
+            .take_while(|(a, b)| *a == &b.1)
+            .count();
+        if k >= minimo {
+            fins.push(i + k);
+        }
+    }
+    // título digitado diferente no começo: procura o fim dele (as últimas palavras)
+    if fins.is_empty() {
+        for n in (3..=tit.len().min(6)).rev() {
+            let suf = &tit[tit.len() - n..];
+            for i in 0..toks.len().saturating_sub(n - 1) {
+                if toks[i..i + n].iter().map(|t| &t.1).eq(suf.iter()) {
+                    fins.push(i + n);
+                }
+            }
+            if !fins.is_empty() {
+                break;
+            }
+        }
+    }
+    static ABNT: OnceLock<Regex> = OnceLock::new();
+    let abnt = ABNT.get_or_init(|| {
+        Regex::new(r"\b(\p{Lu}[\p{Lu}'´’\-]+(?:\s+\p{Lu}[\p{Lu}'´’\-]+)*),\s*(\p{Lu}\p{Ll}[\p{L}'´’\-]*(?:\s+(?:(?:d[aeo]s?|e)\s+)?\p{Lu}\p{Ll}[\p{L}'´’\-]*)*)").unwrap()
+    });
+    let mut out: Vec<String> = Vec::new();
+    for fim in fins {
+        let mut bloco: Vec<&str> = Vec::new();
+        // texto corrido começou: várias palavras seguidas em minúsculas (fora as partículas)
+        let mut minusculas = 0;
+        for (w, n) in toks.iter().skip(fim).take(160) {
+            let sem_num: String = n
+                .trim_start_matches(|c: char| c.is_ascii_digit())
+                .to_string();
+            if w.contains('@') || FIM_AUTORES.iter().any(|k| sem_num.starts_with(k)) {
+                break;
+            }
+            if w.chars().next().is_some_and(char::is_lowercase)
+                && !PARTICULAS.contains(&crate::db::fold(w).as_str())
+            {
+                minusculas += 1;
+                if minusculas >= 4 {
+                    // tira as palavras do começo da frase que já entraram
+                    bloco.truncate(bloco.len().saturating_sub(minusculas + 3));
+                    break;
+                }
+            } else if w.chars().next().is_some_and(char::is_uppercase) {
+                minusculas = 0;
+            }
+            bloco.push(w);
+        }
+        // formato ABNT "SOBRENOME, Nome Meio¹" → "Nome Meio Sobrenome;"
+        let texto = abnt
+            .replace_all(&bloco.join(" "), |c: &regex::Captures| {
+                // o sobrenome vai para o fim: "DA SILVA" → "da Silva"
+                let sob = title_case_pt(&format!("x {}", &c[1]));
+                format!("; {} {};", &c[2], &sob[2..])
+            })
+            .to_string();
+        for nome in sep.split(&texto) {
+            let nome = sem_cauda_maiuscula(nome.trim().trim_matches(|c: char| !c.is_alphabetic()));
+            let nome = nome.as_str();
+            if parece_nome(nome, 6)
+                && out.len() < 60
+                && !out
+                    .iter()
+                    .any(|o| crate::db::fold(o) == crate::db::fold(nome))
+            {
+                out.push(nome_proprio(nome));
+            }
+        }
+    }
+    out
+}
+
+/// ISSN, volume, número e páginas declarados no texto.
+fn inferir_publicacao(p1: &str, md: &mut PdfMetadata) {
+    static R: OnceLock<[Regex; 4]> = OnceLock::new();
+    let r = R.get_or_init(|| {
+        [
+            Regex::new(r"(?i)\b(?:e-?|p-?|online\s+|print\s+)?ISSN\s*(?:\(\w+\))?\s*[:\-–]?\s*(\d{4}\s*-?\s*\d{3}[\dXx])").unwrap(),
+            Regex::new(r"(?i)\b(?:vol(?:ume)?\.?|v\.)\s*(\d{1,4})\b").unwrap(),
+            Regex::new(r"(?i)\b(?:issue|n[º°o]?\.|num(?:ber|ero|\.)?|fasc\.?)\s*,?\s*(\d{1,3})\b").unwrap(),
+            Regex::new(r"(?i)\b(?:pp?\.|p[áa]ginas?|pages?)\s*(\d{1,5})\s*[-–]\s*(\d{1,5})\b").unwrap(),
+        ]
+    });
+    if md.issn.is_empty() {
+        for c in r[0].captures_iter(p1) {
+            if let Some(i) = crate::qualis::normalize_issn(&c[1]) {
+                if !md.issn.contains(&i) {
+                    md.issn.push(i);
+                }
+            }
+        }
+    }
+    if md.volume.is_none() {
+        md.volume = r[1].captures(p1).map(|c| match r[2].captures(p1) {
+            Some(n) => format!("{}({})", &c[1], &n[1]),
+            None => c[1].to_string(),
+        });
+    }
+    if md.paginas.is_none() {
+        md.paginas = r[3].captures(p1).map(|c| format!("{}-{}", &c[1], &c[2]));
+    }
+}
+
+/// Preenche (só o que falta) título, revista, autores, ISSN e volume a partir do texto.
+/// Devolve os campos inferidos, para o aviso.
+pub fn inferir_do_texto(md: &mut PdfMetadata, p1: &str) -> Vec<&'static str> {
+    let mut feitos = Vec::new();
+    if p1.trim().is_empty() || texto_ilegivel(p1) {
+        return feitos;
+    }
+    if md.titulo.is_none() {
+        md.titulo = inferir_titulo(p1);
+        if md.titulo.is_some() {
+            feitos.push("título");
+        }
+    }
+    if md.journal.is_none() {
+        md.journal = inferir_revista(p1);
+        if md.journal.is_some() {
+            feitos.push("revista");
+        }
+    }
+    if md.autores.is_empty() {
+        if let Some(t) = md.titulo.clone() {
+            md.autores = inferir_autores(p1, &t);
+            if !md.autores.is_empty() {
+                feitos.push("autores");
+            }
+        }
+    }
+    let antes = md.issn.len();
+    inferir_publicacao(p1, md);
+    if md.issn.len() > antes {
+        feitos.push("ISSN");
+    }
+    feitos
+}
+
+/// Autores de uma produção já cadastrada, lidos do comprovante: pela Crossref quando há DOI
+/// (do registro ou do PDF), do texto do certificado, ou das linhas abaixo do título na 1ª
+/// página (com o título do registro, que é mais confiável que o inferido).
+/// Devolve (autores, fonte, aviso).
+pub fn autores_do_comprovante(
+    bytes: Option<&[u8]>,
+    titulo: Option<&str>,
+    doi: Option<&str>,
+    online: bool,
+) -> (Vec<String>, &'static str, Option<String>) {
+    let local = bytes.map(extract_local_with_text);
+    let (md, p1) = match &local {
+        Some(Ok((md, p1))) => (Some(md), p1.as_str()),
+        _ => (None, ""),
+    };
+    let mut aviso = match &local {
+        Some(Err(e)) => Some(e.clone()),
+        _ => None,
+    };
+    // 1) Crossref pelo DOI
+    let doi = doi
+        .map(clean_doi)
+        .filter(|d| d.starts_with("10."))
+        .or_else(|| md.and_then(|m| m.doi.clone()));
+    if let (Some(d), true) = (doi.as_deref(), online) {
+        match crossref(d) {
+            Ok(m) => {
+                let mut tmp = PdfMetadata::default();
+                merge_crossref(&mut tmp, &m);
+                if !tmp.autores.is_empty() {
+                    return (tmp.autores, "crossref", None);
+                }
+            }
+            Err(e) => aviso = Some(e),
+        }
+    }
+    if p1.trim().is_empty() {
+        if bytes.is_some() && aviso.is_none() {
+            aviso = Some("o PDF não tem texto selecionável".into());
+        }
+        return (
+            Vec::new(),
+            "",
+            aviso.or(Some("sem comprovante PDF nem DOI".into())),
+        );
+    }
+    if texto_ilegivel(p1) {
+        return (
+            Vec::new(),
+            "",
+            Some("o texto do PDF não pode ser lido (fonte sem mapeamento de caracteres); digite os autores".into()),
+        );
+    }
+    // 2) certificado
+    if eh_certificado(p1) {
+        let c = ler_certificado(p1);
+        if !c.autores.is_empty() {
+            return (c.autores, "certificado", None);
+        }
+    }
+    // 3) linhas abaixo do título
+    let t = titulo
+        .filter(|t| t.trim().len() >= 10)
+        .map(str::to_string)
+        .or_else(|| inferir_titulo(p1));
+    let mut autores = t
+        .as_deref()
+        .map(|t| inferir_autores(p1, t))
+        .unwrap_or_default();
+    if autores.is_empty() {
+        if let Some(t2) = inferir_titulo(p1) {
+            autores = inferir_autores(p1, &t2);
+        }
+    }
+    if autores.is_empty() {
+        return (
+            Vec::new(),
+            "",
+            Some(aviso.unwrap_or_else(|| "autores não encontrados no texto do PDF".into())),
+        );
+    }
+    (autores, "pdf", None)
+}
+
+/// Tipo pelo formato do documento, quando a Crossref não informa: com revista ou com 5 páginas
+/// ou mais, artigo completo; 2 a 4 páginas, resumo expandido; 1 página, resumo simples.
+fn inferir_tipo(md: &PdfMetadata, p1: &str, options: &[String]) -> Option<(String, String)> {
+    let f = crate::db::fold(p1);
+    let n = md.paginas_pdf;
+    let tem_revista = md.journal.is_some() || !md.issn.is_empty();
+    let estrutura = (f.contains("abstract") || f.contains("resumo"))
+        && (f.contains("introduc") || f.contains("keywords") || f.contains("palavras-chave"));
+    let (pats, motivo): (&[&str], String) =
+        if (tem_revista && n >= 3) || (n >= 5 && estrutura) || n >= 8 {
+            (
+                &["artigos completos", "artigo"],
+                format!(
+                    "{} páginas{}",
+                    n,
+                    if tem_revista { ", em periódico" } else { "" }
+                ),
+            )
+        } else if (2..=4).contains(&n) {
+            (&["resumos expandidos", "resumo"], format!("{} páginas", n))
+        } else if n == 1 {
+            (&["resumos simples", "resumo"], "1 página".into())
+        } else {
+            return None;
+        };
+    pats.iter()
+        .find_map(|p| {
+            options
+                .iter()
+                .find(|o| crate::db::fold(o).contains(p))
+                .cloned()
+        })
+        .map(|t| (t, motivo))
 }
 
 /// Sem DOI: busca bibliográfica na Crossref com o título (ou o começo da 1ª página).
@@ -707,6 +1505,12 @@ pub fn extract_remote(
         );
         return Ok(md);
     }
+    // sem DOI: o que der para tirar do texto (ajuda também a busca na Crossref pelo título)
+    let inferidos = if md.doi.is_none() {
+        inferir_do_texto(&mut md, &p1)
+    } else {
+        Vec::new()
+    };
     match (md.doi.clone(), online) {
         (Some(doi), true) => match crossref(&doi) {
             Ok(m) => merge_crossref(&mut md, &m),
@@ -734,6 +1538,23 @@ pub fn extract_remote(
         (Some(_), false) => {}
     }
     md.tipo_sugerido = suggest_tipo(md.crossref_type.as_deref(), tipo_options);
+    if md.fonte != "crossref" {
+        if !inferidos.is_empty() {
+            md.avisos.push(format!(
+                "Sem DOI: {} inferido(s) pelo texto da 1ª página — confira.",
+                inferidos.join(", ")
+            ));
+        }
+        if md.tipo_sugerido.is_none() {
+            if let Some((t, motivo)) = inferir_tipo(&md, &p1, tipo_options) {
+                md.avisos.push(format!(
+                    "Tipo “{}” sugerido pelo formato do documento ({}).",
+                    t, motivo
+                ));
+                md.tipo_sugerido = Some(t);
+            }
+        }
+    }
     Ok(md)
 }
 
@@ -797,6 +1618,148 @@ mod tests {
         assert!(!eh_certificado(
             "Abstract. We propose a protocol for counting capsules"
         ));
+    }
+
+    #[test]
+    fn autores_em_formatos_reais() {
+        // título em duas linhas com linha em branco no meio; números de afiliação em linhas soltas
+        let p1 = "\n\n  Dissimilaridade genética e componentes de variância em \n\ngenótipos de linhaça dourada e marrom \n\nTiago Olivoto\n1*, Carlos Eduardo Forcelini Assoni\n2 , Lalesca Dadam Gomes2, Luiz Paulo \nda Silva\n2, Matheus Lopes Machado2, Kenji da Cruz Konno2, Isabela Martins Ghizoni\n2, \nMaria Laura Faustino Monteiro\n2, Kamilly Vitória Siqueira Tonet2, Leonardo Talavera \nCampos3, Analu Mantovani\n4 \n\n \nResumo \n \nA  linhaça  (Linum usitatissimum L.) é uma cultura de crescente interesse agronômico e \n2 Discente do curso de Agronomia, Universidade Federal de Santa Catarina.";
+        assert_eq!(
+            inferir_titulo(p1).as_deref(),
+            Some("Dissimilaridade genética e componentes de variância em genótipos de linhaça dourada e marrom")
+        );
+        let a = inferir_autores(p1, "Dissimilaridade genética e componentes de variância em genótipos de linhaça dourada e marrom");
+        assert_eq!(a.len(), 11, "{a:?}");
+        assert_eq!(a[3], "Luiz Paulo da Silva");
+        assert_eq!(a[9], "Leonardo Talavera Campos");
+        assert_eq!(a[10], "Analu Mantovani");
+
+        // ABNT "SOBRENOME, Nome¹", um por linha, até o RESUMO
+        let p2 = "CENTRO UNIVERSITÁRIO IDEAU \nCULTIVO DE RÚCULA COM APLICAÇÃO DE PENERGETIC® \n  BARRIQUELO, Anderson1* \nCECCONELLO, Maicon Ismael¹ \nDA SILVA, Joel Rodrigues² \nOLIVOTO, Tiago² \nRESUMO:  Com  a  crescente  demanda  de  produtos";
+        let a = inferir_autores(p2, "Cultivo de rúcula com aplicação de Penergetic");
+        assert_eq!(
+            a,
+            vec![
+                "Anderson Barriquelo",
+                "Maicon Ismael Cecconello",
+                "Joel Rodrigues da Silva",
+                "Tiago Olivoto"
+            ]
+        );
+
+        // título em maiúsculas com a última linha curta e nota de rodapé; autores com ";"
+        let p3 = "  1\n\nQUALIDADE FISIOLÓGICA DE SEMENTES DE SOJA COM HÁBITO DE \n\nCRESCIMENTO DETERMINADO1 \n\nAntonio David Bortoluzi Silva2; Tiago Olivoto3; Ivan Ricardo Carvalho4; \nAlexsander Rigatti5, Andrei Lunkes6; Maicon Nardino7; Mauricio Horbach \nBarbosa8; Velci Queiróz de Souza9 \n\nRESUMO \nA  qualidade  fisiológica";
+        assert_eq!(
+            inferir_titulo(p3).as_deref(),
+            Some("QUALIDADE FISIOLÓGICA DE SEMENTES DE SOJA COM HÁBITO DE CRESCIMENTO DETERMINADO")
+        );
+        let a = inferir_autores(p3, &inferir_titulo(p3).unwrap());
+        assert_eq!(a.len(), 8, "{a:?}");
+        assert_eq!(a[6], "Mauricio Horbach Barbosa");
+
+        // autores sem vírgulas, só com os números das afiliações (não é o título)
+        let p4 = " A paleta genética da linhaça: um mergulho na diversidade de cor auxiliado por métodos \nmultivariados \nDaniel Fumio Hada Júnior1 Carlos Eduardo Forcelini Assoni2 Felipe Rosauro de Matheus Bustamante3 \nKamilly Siqueira Tonet4 José Eduardo Pimentel e Silva5 Matheus Lopes Machado6 Tiago Olivoto7 \nResumo \nA  quantificação";
+        let t = inferir_titulo(p4).unwrap();
+        assert!(
+            t.starts_with("A paleta genética") && t.ends_with("multivariados"),
+            "{t}"
+        );
+        let a = inferir_autores(p4, &t);
+        assert_eq!(
+            a.first().map(String::as_str),
+            Some("Daniel Fumio Hada Júnior")
+        );
+        assert!(a.iter().any(|x| x == "Tiago Olivoto"));
+
+        // nada de revista/instituição como autor, nem iniciais soltas
+        assert!(!parece_nome("American Journal of Agricultural Research", 8));
+        assert!(!parece_nome("Academic Editor: Walter Chitarra", 8));
+        assert!(!parece_nome("K N", 8));
+        assert_eq!(
+            sem_cauda_maiuscula("PEPINEIRO Tiago Olivoto"),
+            "Tiago Olivoto"
+        );
+        assert_eq!(sem_cauda_maiuscula("Maria Inês DIEL"), "Maria Inês DIEL");
+        assert_eq!(nome_proprio("FLáVIO JOSé NOSKOSKI"), "Flávio José Noskoski");
+
+        // texto de fonte sem mapeamento de caracteres
+        assert!(texto_ilegivel(
+            &"˘ ˇ ˆ ˙ ˝ ˛ ˚ ! # $ % & ' ( ) * + , - . / 0 1 2 3 ".repeat(4)
+        ));
+        assert!(!texto_ilegivel(p1));
+    }
+
+    #[test]
+    fn autores_do_comprovante_sem_rede() {
+        let (a, f, aviso) =
+            autores_do_comprovante(None, Some("Título qualquer de teste"), None, false);
+        assert!(a.is_empty() && f.is_empty() && aviso.is_some());
+        // PDF real do usuário, se estiver na máquina
+        let p = r"C:\Users\tiago\Documents\artigos\testtas.pdf";
+        if let Ok(bytes) = std::fs::read(p) {
+            let (a, f, _) = autores_do_comprovante(
+                Some(&bytes),
+                Some("REML / BLUP in analysis of pre-commercial simple maize hybrid"),
+                None,
+                false,
+            );
+            assert_eq!(f, "pdf");
+            assert!(a.iter().any(|x| x == "Tiago Olivoto"), "{a:?}");
+        }
+    }
+
+    #[test]
+    fn infere_artigo_sem_doi_pelo_texto() {
+        // texto como o extrator devolve um PDF impresso pelo Foxit: linhas cortadas e repetidas
+        let p1 = "\n\nREML / BLUP IN ANALYSIS OF PRE\n\n*1Maicon Nardino,2Diego Baretta,\nPelegrin, 2Mauricio Ferrari,4Vinicius Jardel Szareski,\nCaron,3Denise Schmidt,\n\n1Department of Mathematics and Statistics, Federal University of Pelotas, Capã\n\nARTICLE INFO                                          ABSTRACT\n\nAdoption of mixed models that estimate genetic parameters and predicted genotypic values correctly \nare  important  in  increasing  the  efficiency  of  breeding  programs,  as  decision\nINTRODUCTION \nISSN: 0975-833X \nCitation: Maicon Nardino, Diego Baretta, Ivan Ricardo Carvalho,\ncommercial simple maize hybrid”, International Journal of Current Research\n\nREVIEW ARTICLE \n \nREML / BLUP IN ANALYSIS OF PRE-COMMERCIAL SIMPLE MAIZE HYBRID\n \nDiego Baretta,2Ivan Ricardo Carvalho,3Tiago Olivoto,\nVinicius Jardel Szareski,5Valmor Antonio Konflaz,\nDenise Schmidt,1Willian Silva Barros,6Velci Queiróz de Souza\n \nDepartment of Mathematics and Statistics, Federal University of Pelotas, Capã\nInternational Journal of Current Research\nVol. 8, Issue, 07, pp.xxxxx, July, 2016";
+        let mut md = PdfMetadata {
+            paginas_pdf: 6,
+            ..Default::default()
+        };
+        let feitos = inferir_do_texto(&mut md, p1);
+        assert_eq!(
+            md.titulo.as_deref(),
+            Some("REML / BLUP IN ANALYSIS OF PRE-COMMERCIAL SIMPLE MAIZE HYBRID")
+        );
+        assert_eq!(
+            md.journal.as_deref(),
+            Some("International Journal of Current Research")
+        );
+        assert_eq!(md.issn, vec!["0975-833X".to_string()]);
+        assert_eq!(md.volume.as_deref(), Some("8(07)"));
+        for a in [
+            "Maicon Nardino",
+            "Tiago Olivoto",
+            "Velci Queiróz de Souza",
+            "Ivan Ricardo Carvalho",
+        ] {
+            assert!(md.autores.iter().any(|x| x == a), "{a} em {:?}", md.autores);
+        }
+        assert!(!md
+            .autores
+            .iter()
+            .any(|x| x.contains("Pelegrin") || x.contains("Department")));
+        assert_eq!(feitos, vec!["título", "revista", "autores", "ISSN"]);
+        let opts: Vec<String> = ["Artigos completos", "Resumos expandidos", "Resumos simples"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            inferir_tipo(&md, p1, &opts).map(|x| x.0).as_deref(),
+            Some("Artigos completos")
+        );
+        md.journal = None;
+        md.issn.clear();
+        md.paginas_pdf = 3;
+        assert_eq!(
+            inferir_tipo(&md, p1, &opts).map(|x| x.0).as_deref(),
+            Some("Resumos expandidos")
+        );
+        md.paginas_pdf = 1;
+        assert_eq!(
+            inferir_tipo(&md, p1, &opts).map(|x| x.0).as_deref(),
+            Some("Resumos simples")
+        );
     }
 
     #[test]

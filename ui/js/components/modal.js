@@ -1,6 +1,6 @@
 // Record Create / Edit Modal Component
 
-import { CATEGORY_SCHEMAS, getCategoryMappings, escapeHtml, horasAtuacao, SEMANAS_POR_SEMESTRE, showToast } from "../utils.js";
+import { autoresTexto, CATEGORY_SCHEMAS, getCategoryMappings, escapeHtml, horasAtuacao, SEMANAS_POR_SEMESTRE, showToast } from "../utils.js";
 import { api } from "../api.js";
 import { easyClose } from "../theme.js";
 import { FieldHistory } from "./fieldHistory.js";
@@ -440,6 +440,9 @@ export class RecordModal {
       } else if (field.type === "suggest") {
         // texto livre com sugestões (atualizadas conforme a subcategoria)
         html += `<input type="text" id="field-${field.name}" name="${field.name}" class="form-input" list="dl-${field.name}" autocomplete="off" value="${escapeHtml(val)}" placeholder="${escapeHtml(field.placeholder || "")}" ${field.required ? "required" : ""} /><datalist id="dl-${field.name}"></datalist>`;
+      } else if (field.type === "autores") {
+        html += `<textarea id="field-${field.name}" name="${field.name}" class="form-textarea form-autores" rows="2" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(field.placeholder || "")}">${escapeHtml(autoresTexto(val))}</textarea>
+          <small class="form-hint">Separe os nomes com ponto e vírgula. Ao anexar o PDF, os autores são lidos dele.</small>`;
       } else if (field.type === "textarea") {
         html += `<textarea id="field-${field.name}" name="${field.name}" class="form-textarea" data-history="1" autocomplete="off" placeholder="${escapeHtml(field.placeholder || "")}" ${field.required ? "required" : ""}>${escapeHtml(val)}</textarea>`;
       } else {
@@ -881,6 +884,7 @@ export class RecordModal {
       filled.push(label);
     };
     put("field-titulo", md.titulo, "título");
+    put("field-autores", (md.autores || []).join("; "), "autores");
     put("field-journal", md.journal, md.certificado ? "evento" : "revista");
     put("field-ano", md.ano, "ano");
     put("field-identifier", md.doi, "DOI");
@@ -896,6 +900,7 @@ export class RecordModal {
       }
     } else put("field-tipo", md.tipo_sugerido, "tipo");
     put("field-qualis", md.qualis_sugerido, "Qualis");
+    put("field-issn", md.issn?.[0], "ISSN");
     return filled;
   }
 

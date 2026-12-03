@@ -427,7 +427,7 @@ pub fn list_producoes(
     year: Option<i64>,
     tipo: Option<&str>,
 ) -> Result<Vec<ProducoesRecord>> {
-    let mut sql = "SELECT id, ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, url, citations, issn FROM producoes WHERE 1=1".to_string();
+    let mut sql = "SELECT id, ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, url, citations, issn, autores FROM producoes WHERE 1=1".to_string();
     let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
     if let Some(y) = year {
@@ -657,6 +657,18 @@ pub fn add_subfolder_mapping(
     })
 }
 
+/// Condição SQL "o registro tem comprovante": arquivo anexado ou link (campo URL, ou DOI /
+/// endereço http no identificador). `t` é o prefixo da tabela ("" ou "r.").
+pub fn sql_tem_comprovante(t: &str) -> String {
+    format!(
+        "(({t}path IS NOT NULL AND TRIM({t}path) <> '') \
+          OR ({t}url IS NOT NULL AND TRIM({t}url) <> '') \
+          OR LOWER(TRIM({t}identifier)) LIKE '10.%/%' \
+          OR LOWER(TRIM({t}identifier)) LIKE 'doi:%' \
+          OR LOWER(TRIM({t}identifier)) LIKE 'http%')"
+    )
+}
+
 /// App statistics
 pub fn get_app_stats(conn: &Connection, db_path: &str) -> Result<AppStatsDto> {
     let mut counts = HashMap::new();
@@ -666,7 +678,8 @@ pub fn get_app_stats(conn: &Connection, db_path: &str) -> Result<AppStatsDto> {
     for table in ENTITY_TABLES {
         let (count, wf): (i64, i64) = conn.query_row(
             &format!(
-                "SELECT COUNT(*), COUNT(CASE WHEN path IS NOT NULL AND TRIM(path) <> '' THEN 1 END) FROM {}",
+                "SELECT COUNT(*), COUNT(CASE WHEN {} THEN 1 END) FROM {}",
+                sql_tem_comprovante(""),
                 table
             ),
             [],
@@ -785,7 +798,7 @@ pub fn get_record_by_id(conn: &Connection, category: &str, id: i64) -> Result<Re
         }
         "producoes" => {
             let mut stmt = conn.prepare(
-                "SELECT id, ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, url, citations, issn FROM producoes WHERE id = ?1",
+                "SELECT id, ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, url, citations, issn, autores FROM producoes WHERE id = ?1",
             )?;
             stmt.query_row([id], ProducoesRecord::from_row)
                 .map(Into::into)?
@@ -849,6 +862,58 @@ pub fn delete_record(conn: &Connection, category: &str, id: i64) -> Result<()> {
     let table = normalize_category(category).ok_or(rusqlite::Error::InvalidQuery)?;
     conn.execute(&format!("DELETE FROM {} WHERE id = ?1", table), [id])?;
     Ok(())
+}
+
+/// Autores vindos do formulário → JSON da coluna `producoes.autores`.
+/// Aceita texto ("Nome; Nome" ou um por linha), lista de nomes ou o próprio JSON. Se os nomes
+/// não mudaram, mantém o JSON atual (que pode ter a forma de citação e o ID Lattes do XML).
+pub fn autores_para_json(v: &serde_json::Value, atual: Option<&str>) -> Option<String> {
+    use crate::migration::lattes_xml::XmlAutor;
+    let nomes: Vec<XmlAutor> = match v {
+        serde_json::Value::Array(a) => a
+            .iter()
+            .filter_map(|x| match x {
+                serde_json::Value::String(s) => Some(XmlAutor {
+                    nome: s.trim().to_string(),
+                    citacao: None,
+                    lattes_id: None,
+                }),
+                o => serde_json::from_value::<XmlAutor>(o.clone()).ok(),
+            })
+            .collect(),
+        serde_json::Value::String(s) if s.trim_start().starts_with('[') => {
+            serde_json::from_str(s).unwrap_or_default()
+        }
+        serde_json::Value::String(s) => s
+            .split([';', '\n'])
+            .map(|n| n.trim())
+            .filter(|n| !n.is_empty())
+            .map(|n| XmlAutor {
+                nome: n.to_string(),
+                citacao: None,
+                lattes_id: None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let nomes: Vec<XmlAutor> = nomes
+        .into_iter()
+        .filter(|a| !a.nome.trim().is_empty())
+        .collect();
+    if nomes.is_empty() {
+        return None;
+    }
+    if let Some(lista) = atual.and_then(|j| serde_json::from_str::<Vec<XmlAutor>>(j).ok()) {
+        let chave = |l: &[XmlAutor]| {
+            l.iter()
+                .map(|a| crate::db::fold(a.nome.trim()))
+                .collect::<Vec<_>>()
+        };
+        if chave(&lista) == chave(&nomes) {
+            return atual.map(str::to_string);
+        }
+    }
+    crate::migration::lattes_xml::autores_json(&nomes)
 }
 
 pub fn insert_record(
@@ -966,9 +1031,10 @@ pub fn insert_record(
             let qualis = json_str(data, "qualis");
             let citations = data.get("citations").and_then(|c| c.as_i64());
             let issn = json_str(data, "issn").and_then(|s| crate::qualis::normalize_issn(&s));
+            let autores = data.get("autores").and_then(|v| autores_para_json(v, None));
             conn.execute(
-                "INSERT INTO producoes (ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, citations, issn) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-                params![ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, citations, issn],
+                "INSERT INTO producoes (ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, citations, issn, autores) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                params![ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, citations, issn, autores],
             )?;
         }
         "orientacoes" | "bancas" => {
@@ -1313,9 +1379,13 @@ pub fn update_record(
             } else {
                 existing.issn
             };
+            let autores = match data.get("autores") {
+                Some(v) => autores_para_json(v, existing.autores.as_deref()),
+                None => existing.autores,
+            };
             conn.execute(
-                "UPDATE producoes SET ano = ?1, tipo = ?2, identifier = ?3, file = ?4, folder = ?5, titulo = ?6, journal = ?7, qualis = ?8, log = ?9, path = ?10, citations = ?11, issn = ?12 WHERE id = ?13",
-                params![ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, citations, issn, id],
+                "UPDATE producoes SET ano = ?1, tipo = ?2, identifier = ?3, file = ?4, folder = ?5, titulo = ?6, journal = ?7, qualis = ?8, log = ?9, path = ?10, citations = ?11, issn = ?12, autores = ?13 WHERE id = ?14",
+                params![ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, citations, issn, autores, id],
             )?;
         }
         "orientacoes" | "bancas" => {
@@ -1566,4 +1636,34 @@ pub fn cleanup_external_attachments(conn: &Connection) -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod autores_tests {
+    use super::autores_para_json;
+    use serde_json::json;
+
+    #[test]
+    fn autores_texto_vira_json_e_preserva_o_do_xml() {
+        let j = autores_para_json(&json!("Maria Silva; João Souza\nAna Lima; "), None).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&j).unwrap();
+        assert_eq!(
+            v,
+            json!([{ "nome": "Maria Silva" }, { "nome": "João Souza" }, { "nome": "Ana Lima" }])
+        );
+        assert_eq!(autores_para_json(&json!("  "), None), None);
+        // mesmos nomes: mantém o JSON do XML (com citação e ID Lattes)
+        let xml = r#"[{"nome":"Maria Silva","citacao":"SILVA, M.","lattes_id":"123"}]"#;
+        assert_eq!(
+            autores_para_json(&json!("maria silva"), Some(xml)).as_deref(),
+            Some(xml)
+        );
+        // nomes mudaram: grava a lista nova
+        let novo = autores_para_json(&json!("Maria Silva; Pedro"), Some(xml)).unwrap();
+        assert!(!novo.contains("lattes_id") && novo.contains("Pedro"));
+        // lista vinda da interface
+        assert!(autores_para_json(&json!(["A B", "C D"]), None)
+            .unwrap()
+            .contains("C D"));
+    }
 }

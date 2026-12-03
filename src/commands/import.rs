@@ -73,6 +73,70 @@ pub async fn extract_record_doi(
     .map_err(|e| e.to_string())?
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AutoresExtraidos {
+    pub id: i64,
+    pub autores: Vec<String>,
+    /// "crossref", "certificado", "pdf" ou "" (não encontrados)
+    pub fonte: String,
+    pub aviso: Option<String>,
+}
+
+/// Autores das produções `ids`, lidos dos comprovantes (ou da Crossref pelo DOI). Não grava nada:
+/// a interface mostra para revisão e grava com update_record.
+#[tauri::command]
+pub async fn extrair_autores(
+    app: tauri::AppHandle,
+    ids: Vec<i64>,
+    online: Option<bool>,
+) -> Result<Vec<AutoresExtraidos>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let online = online.unwrap_or(true);
+        let mut out = Vec::new();
+        for id in ids {
+            let rec = {
+                let conn = state.db.lock().map_err(|e| e.to_string())?;
+                queries::get_record_by_id(&conn, "producoes", id).ok()
+            };
+            let Some(rec) = rec else {
+                out.push(AutoresExtraidos {
+                    id,
+                    autores: Vec::new(),
+                    fonte: String::new(),
+                    aviso: Some("registro não encontrado".into()),
+                });
+                continue;
+            };
+            let bytes = rec
+                .path
+                .as_deref()
+                .filter(|p| p.trim().to_lowercase().ends_with(".pdf"))
+                .and_then(|p| resolve_inside_root(&state.root_dir, p).ok())
+                .and_then(|f| std::fs::read(f).ok());
+            let (autores, fonte, aviso) = std::panic::catch_unwind(|| {
+                crate::metadata::autores_do_comprovante(
+                    bytes.as_deref(),
+                    rec.titulo.as_deref(),
+                    rec.identifier.as_deref(),
+                    online,
+                )
+            })
+            .unwrap_or_else(|_| (Vec::new(), "", Some("não foi possível ler o PDF".into())));
+            out.push(AutoresExtraidos {
+                id,
+                autores,
+                fonte: fonte.into(),
+                aviso,
+            });
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Auxiliar para abrir URL no navegador padrão com fallback robusto no Windows.
 fn open_in_browser(url: &str) -> Result<(), String> {
     if let Err(e) = opener::open(url) {

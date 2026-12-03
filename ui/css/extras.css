@@ -1027,3 +1027,27 @@ button.xml-chip:hover {
   border-radius: 999px;
   background: linear-gradient(90deg, var(--primary, #6366f1), #10b981);
 }
+
+/* Coluna de seleção fixa na rolagem horizontal (fundo opaco para o conteúdo não passar por baixo) */
+.data-table th.col-select,
+.data-table td.col-select {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--surface-bg);
+  box-shadow: 1px 0 0 var(--border-light);
+}
+.data-table thead th.col-select {
+  z-index: 6; /* acima das células e do cabeçalho fixo */
+  background: var(--surface-2);
+}
+.data-table tbody tr:hover td.col-select {
+  background: var(--surface-3);
+}
+.data-table tbody tr.row-selected td.col-select {
+  background: var(--primary-light);
+  box-shadow: inset 3px 0 0 var(--primary), 1px 0 0 var(--border-light);
+}
+.data-table tbody tr.row-drop-target td.col-select {
+  background: var(--accent-soft) !important;
+}

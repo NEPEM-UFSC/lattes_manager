@@ -107,6 +107,11 @@ pub fn select_save_path(
             "Página HTML (*.html)",
             "html",
         ),
+        Some("docx") => (
+            "Salvar documento do Word",
+            "Documento do Word (*.docx)",
+            "docx",
+        ),
         Some("csv") => ("Salvar CSV", "CSV (*.csv)", "csv"),
         Some("bib") => ("Salvar arquivo BibTeX", "BibTeX (*.bib)", "bib"),
         Some("ris") => ("Salvar arquivo RIS", "RIS (*.ris)", "ris"),

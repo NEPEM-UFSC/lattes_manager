@@ -1151,7 +1151,7 @@ function normalizarBaremaJson(src, fallbackName) {
   };
 }
 
-function extrairBaremasJson(parsed, fallbackName) {
+export function extrairBaremasJson(parsed, fallbackName) {
   const rawList = Array.isArray(parsed)
     ? parsed
     : Array.isArray(parsed?.baremas)
@@ -1161,3 +1161,35 @@ function extrairBaremasJson(parsed, fallbackName) {
 }
 
 export { isUserBarema };
+
+/** Cópia com as chaves dos objetos em ordem (JSON canônico). */
+const canonico = (v) =>
+  Array.isArray(v)
+    ? v.map(canonico)
+    : v && typeof v === "object"
+      ? Object.fromEntries(Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => [k, canonico(v[k])]))
+      : v;
+
+/**
+ * Impressão digital do barema (SHA-256 em hexadecimal): só o que muda a pontuação, depois da mesma
+ * normalização da importação. Nome, descrição, id e documentos anexos ficam de fora, então a banca
+ * e o candidato (que importou o .json do edital) chegam ao mesmo hash.
+ */
+export async function hashBarema(b) {
+  if (!b) return "";
+  const n = normalizarBaremaJson(JSON.parse(JSON.stringify(b)), "barema");
+  if (!n) return "";
+  const { name: _n, descricao: _d, ...resto } = n;
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(canonico(resto))));
+  return [...new Uint8Array(buf)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+/** Forma curta de um hash para exibir e conferir: "A1B2-C3D4-E5F6". */
+export const hashCurto = (h) => (h ? String(h).slice(0, 12).toUpperCase().match(/.{1,4}/g).join("-") : "");
+
+/** Mesmo hash? Aceita o código completo ou a forma curta (com ou sem hífens), mínimo de 12 dígitos. */
+export function hashConfere(informado, real) {
+  const a = String(informado || "").toLowerCase().replace(/[^0-9a-f]/g, "");
+  const b = String(real || "").toLowerCase();
+  return a.length >= 12 && b.startsWith(a);
+}

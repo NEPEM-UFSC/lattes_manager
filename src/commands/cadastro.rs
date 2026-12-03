@@ -26,3 +26,11 @@ pub async fn registrar_uso() -> Result<bool, String> {
         .await
         .map_err(|e| e.to_string())?
 }
+
+/// Estatísticas agregadas dos usuários (só totais), para o painel Sobre › Usuários.
+#[tauri::command]
+pub async fn estatisticas_usuarios() -> Result<Option<serde_json::Value>, String> {
+    tauri::async_runtime::spawn_blocking(cadastro::estatisticas)
+        .await
+        .map_err(|e| e.to_string())?
+}

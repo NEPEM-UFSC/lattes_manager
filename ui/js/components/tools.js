@@ -6,6 +6,7 @@ import { ProofPickerModal } from "./proofPicker.js";
 import { renderOpenAlexTool, renderOrcidSyncTool } from "./tools/academicTools.js";
 import { renderScoreCalculatorTool, renderBibExporterTool } from "./tools/scoreAndBibTools.js";
 import { renderInscricaoTool, renderBancaTool } from "./tools/bancaTool.js";
+import { renderCurriculoRtfTool } from "./tools/curriculoRtfTool.js";
 import { renderBaremaEditor } from "./tools/baremaEditor.js";
 import { renderPendenciasTool } from "./tools/pendenciasTool.js";
 import { renderQualisTool } from "./tools/qualisTool.js";
@@ -499,6 +500,7 @@ const TOOLS = [
   ["banca", "⚖️", "Banca avaliadora de currículos", "Importe os pacotes dos candidatos, pontue todos pelo barema do edital, confira os comprovantes, classifique e gere a ata de avaliação assinada pela banca.", "concursos"],
 
   // Padronização, Utilitários & Backup
+  ["curriculo_rtf", "🖨️", "Formatar currículo (RTF do Lattes)", "Transforme o RTF gerado pela Plataforma Lattes num PDF com um dos designs do Lattes Manager (Moderno, Clean, Acadêmico, Executivo, Editorial, Ofício), escolhendo as seções. Serve para qualquer currículo.", "utilitarios"],
   ["bib_exporter", "📖", "Exportador Bibliográfico (BibTeX / RIS / ABNT)", "Exporte suas produções filtradas em BibTeX (.bib), RIS (.ris), ABNT ou Vancouver prontos para Zotero, Overleaf e relatórios.", "utilitarios"],
   ["padronizar", "✨", "Padronizar textos dos registros", "Corrige MAIÚSCULAS, espaços duplos e capitalização de nomes de alunos, títulos e periódicos — com prévia antes de aplicar.", "utilitarios"],
   ["formatar", "🔤", "Formatador de nomes e datas", "Cole nomes ou datas e converta: Nome Próprio, ABNT (OLIVOTO, T.), Vancouver, nome de arquivo, dd/mm/aaaa, ISO, por extenso.", "utilitarios"],
@@ -754,6 +756,7 @@ export class ToolsView {
       inscricao: () => renderInscricaoTool(this),
       banca: () => renderBancaTool(this),
       bib_exporter: () => renderBibExporterTool(this),
+      curriculo_rtf: () => renderCurriculoRtfTool(this),
       backup: () => this.toolBackup(),
       formatar: () => this.toolFormat(),
       padronizar: () => this.toolTidy(),

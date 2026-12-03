@@ -371,6 +371,8 @@ pub struct ProducoesRecord {
     pub url: Option<String>,
     pub citations: Option<i64>,
     pub issn: Option<String>,
+    /// Autores em JSON ([{nome, citacao?, lattes_id?}]), como o XML do Lattes grava.
+    pub autores: Option<String>,
 }
 
 impl ProducoesRecord {
@@ -390,6 +392,11 @@ impl ProducoesRecord {
             url: optional_url(row),
             citations: optional_citations(row),
             issn: optional_issn(row),
+            autores: row
+                .get::<_, Option<String>>("autores")
+                .ok()
+                .flatten()
+                .filter(|s| !s.trim().is_empty()),
         })
     }
 }
@@ -585,6 +592,9 @@ pub struct RecordDto {
     /// ISSN da revista (produções), no formato 0000-0000.
     #[serde(default)]
     pub issn: Option<String>,
+    /// Produções: autores em JSON ([{nome, citacao?, lattes_id?}]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autores: Option<String>,
     /// Orientações: "Em andamento" ou "Concluída".
     #[serde(default)]
     pub situacao: Option<String>,
@@ -793,6 +803,7 @@ impl From<ProducoesRecord> for RecordDto {
             url: r.url,
             citations: r.citations,
             issn: r.issn,
+            autores: r.autores,
             ..Default::default()
         }
     }
