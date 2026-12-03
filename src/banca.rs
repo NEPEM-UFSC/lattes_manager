@@ -55,11 +55,11 @@ pub fn anexar_meta(zip_path: &Path, json_str: &str) -> Result<(), String> {
     let mut zw = zip::ZipWriter::new_append(f).map_err(|e| e.to_string())?;
     zw.start_file(
         INSCRICAO_META_ENTRY,
-        SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated),
+        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
     )
     .map_err(|e| e.to_string())?;
-    zw.write_all(json_str.as_bytes()).map_err(|e| e.to_string())?;
+    zw.write_all(json_str.as_bytes())
+        .map_err(|e| e.to_string())?;
     zw.finish().map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -99,7 +99,10 @@ struct HashWriter<W: Write> {
 
 impl<W: Write> HashWriter<W> {
     fn new(inner: W) -> Self {
-        Self { inner, h: Sha256::new() }
+        Self {
+            inner,
+            h: Sha256::new(),
+        }
     }
     fn hex(self) -> String {
         hex(&self.h.finalize())
@@ -144,7 +147,11 @@ pub fn selar(zip_path: &Path) -> Result<String, String> {
         }
     }
     let codigo = codigo_de(&arquivos);
-    let selo = Selo { versao: 1, arquivos, codigo: codigo.clone() };
+    let selo = Selo {
+        versao: 1,
+        arquivos,
+        codigo: codigo.clone(),
+    };
     let f = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -190,7 +197,11 @@ fn conferir_selo(
             alterados.push(format!("{} (removido)", nome));
         }
     }
-    let estado = if alterados.is_empty() { "ok" } else { "alterado" };
+    let estado = if alterados.is_empty() {
+        "ok"
+    } else {
+        "alterado"
+    };
     (Some(s.codigo.clone()), estado.into(), alterados)
 }
 
@@ -310,7 +321,7 @@ pub fn importar(
         serde_json::from_str(&s).ok()
     });
 
-    let id =uuid::Uuid::new_v4().simple().to_string()[..10].to_string();
+    let id = uuid::Uuid::new_v4().simple().to_string()[..10].to_string();
     let dest = pasta_candidato(root, processo, &id)?;
     std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
     let res = (|| -> Result<CandidatoImportado, String> {
@@ -326,7 +337,11 @@ pub fn importar(
             if name == SELO_ENTRY {
                 continue;
             }
-            let rel = if name == MANIFEST { None } else { safe_rel(&name) };
+            let rel = if name == MANIFEST {
+                None
+            } else {
+                safe_rel(&name)
+            };
             let Some(rel) = rel else {
                 // não extraído (manifesto ou caminho recusado), mas entra na conferência
                 let mut hw = HashWriter::new(std::io::sink());
@@ -338,8 +353,7 @@ pub fn importar(
             if let Some(d) = out.parent() {
                 std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
             }
-            let w =
-                std::fs::File::create(&out).map_err(|e| format!("{}: {}", out.display(), e))?;
+            let w = std::fs::File::create(&out).map_err(|e| format!("{}: {}", out.display(), e))?;
             let mut hw = HashWriter::new(w);
             std::io::copy(&mut e, &mut hw).map_err(|e| format!("{}: {}", name, e))?;
             hashes.insert(name.clone(), hw.hex());

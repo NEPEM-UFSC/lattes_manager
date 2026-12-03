@@ -201,10 +201,13 @@ pub fn estatisticas() -> Result<Option<serde_json::Value>, String> {
             .into_json::<serde_json::Value>()
             .map(Some)
             .map_err(|e| format!("Resposta inválida do servidor: {}", e)),
-        Err(ureq::Error::Status(404, _)) => {
-            Err("O servidor ainda não tem as estatísticas (rode o supabase/schema.sql atualizado).".into())
+        Err(ureq::Error::Status(404, _)) => Err(
+            "O servidor ainda não tem as estatísticas (rode o supabase/schema.sql atualizado)."
+                .into(),
+        ),
+        Err(ureq::Error::Status(code, _)) => {
+            Err(format!("O servidor respondeu com erro HTTP {}.", code))
         }
-        Err(ureq::Error::Status(code, _)) => Err(format!("O servidor respondeu com erro HTTP {}.", code)),
         Err(e) => Err(format!("Sem conexão com o servidor: {}", e)),
     }
 }
