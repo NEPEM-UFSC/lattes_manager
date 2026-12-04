@@ -2,6 +2,7 @@
 
 import { escapeHtml, showToast } from "../utils.js";
 import { api } from "../api.js";
+import { REPORT_THEMES, getTheme } from "../pdf/themes.js";
 
 const IMAGE_EXT = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 const WIDTH_KEY = "lattes.viewer.width";
@@ -216,34 +217,7 @@ export class Previewer {
 
     if (this.attTabsEl) {
       if (rec.id === "__blob" && this.previewModeOptions) {
-        const firstOnly = Boolean(this.previewModeOptions.firstPageOnly);
-        const compress = Boolean(this.previewModeOptions.compress);
-        this.attTabsEl.style.display = "flex";
-        this.attTabsEl.innerHTML = `
-          <span style="font-size:11px; font-weight:600; color:var(--text-muted); margin-right:4px;">Páginas:</span>
-          <button type="button" class="btn btn-xs ${!firstOnly ? "btn-primary" : "btn-secondary"}" data-preview-mode="full" style="font-size:11px; padding:3px 9px; border-radius:12px;">📚 Inteiro</button>
-          <button type="button" class="btn btn-xs ${firstOnly ? "btn-primary" : "btn-secondary"}" data-preview-mode="first" style="font-size:11px; padding:3px 9px; border-radius:12px;">📄 1ª pág.</button>
-          <span style="width:1px; height:16px; background:var(--border-color); margin:0 4px;"></span>
-          <span style="font-size:11px; font-weight:600; color:var(--text-muted); margin-right:4px;">Qualidade:</span>
-          <button type="button" class="btn btn-xs ${!compress ? "btn-primary" : "btn-secondary"}" data-preview-qual="high" style="font-size:11px; padding:3px 9px; border-radius:12px;">💎 Máxima</button>
-          <button type="button" class="btn btn-xs ${compress ? "btn-primary" : "btn-secondary"}" data-preview-qual="compact" style="font-size:11px; padding:3px 9px; border-radius:12px;">🗜️ Compactado</button>
-        `;
-        this.attTabsEl.querySelectorAll("[data-preview-mode]").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            const wantFirst = btn.dataset.previewMode === "first";
-            if (wantFirst !== firstOnly && this.previewModeOptions?.onToggle) {
-              this.previewModeOptions.onToggle({ firstPageOnly: wantFirst, compress });
-            }
-          });
-        });
-        this.attTabsEl.querySelectorAll("[data-preview-qual]").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            const wantCompress = btn.dataset.previewQual === "compact";
-            if (wantCompress !== compress && this.previewModeOptions?.onToggle) {
-              this.previewModeOptions.onToggle({ firstPageOnly: firstOnly, compress: wantCompress });
-            }
-          });
-        });
+        this.renderModeBar();
       } else if (rec.attachments && rec.attachments.length > 1) {
         this.attTabsEl.style.display = "flex";
         this.attTabsEl.innerHTML = `
@@ -299,6 +273,46 @@ export class Previewer {
     }
   }
 
+  /** Barra do preview de comprovantes: páginas, qualidade e layout (design do PDF). Cada
+   *  mudança chama onToggle({ firstPageOnly, compress, design }) e o app remonta o PDF. */
+  renderModeBar() {
+    const o = this.previewModeOptions;
+    const firstOnly = Boolean(o.firstPageOnly);
+    const compress = Boolean(o.compress);
+    const design = getTheme(o.design).id;
+    const sep = `<span style="width:1px; height:16px; background:var(--border-color); margin:0 4px;"></span>`;
+    const lbl = (t) => `<span style="font-size:11px; font-weight:600; color:var(--text-muted); margin-right:4px;">${t}</span>`;
+    const chip = (on, attr, t) => `<button type="button" class="btn btn-xs ${on ? "btn-primary" : "btn-secondary"}" ${attr} style="font-size:11px; padding:3px 9px; border-radius:12px;">${t}</button>`;
+    this.attTabsEl.style.display = "flex";
+    this.attTabsEl.innerHTML = `
+      ${lbl("Páginas:")}
+      ${chip(!firstOnly, 'data-preview-mode="full"', "📚 Inteiro")}
+      ${chip(firstOnly, 'data-preview-mode="first"', "📄 1ª pág.")}
+      ${sep}${lbl("Qualidade:")}
+      ${chip(!compress, 'data-preview-qual="high"', "💎 Máxima")}
+      ${chip(compress, 'data-preview-qual="compact"', "🗜️ Compactado")}
+      ${sep}${lbl("Layout:")}
+      <select data-preview-design class="form-select" style="font-size:11px; padding:2px 8px; height:auto; width:auto; border-radius:12px;" title="Design do PDF (capa, cabeçalhos e sumário)">
+        ${REPORT_THEMES.map((t) => `<option value="${t.id}" ${t.id === design ? "selected" : ""} title="${escapeHtml(t.desc)}">${escapeHtml(t.name)}</option>`).join("")}
+      </select>`;
+    const muda = (mudanca) => o.onToggle?.({ firstPageOnly: firstOnly, compress, design, ...mudanca });
+    this.attTabsEl.querySelectorAll("[data-preview-mode]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const first = btn.dataset.previewMode === "first";
+        if (first !== firstOnly) muda({ firstPageOnly: first });
+      })
+    );
+    this.attTabsEl.querySelectorAll("[data-preview-qual]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const c = btn.dataset.previewQual === "compact";
+        if (c !== compress) muda({ compress: c });
+      })
+    );
+    this.attTabsEl.querySelector("[data-preview-design]")?.addEventListener("change", (e) => {
+      if (e.target.value !== design) muda({ design: e.target.value });
+    });
+  }
+
   showBlob(rec) {
     this.current = { absPath: rec.absPath || null, name: rec.file };
     this.filenameEl.textContent = rec.file;
@@ -310,34 +324,7 @@ export class Previewer {
 
     if (this.attTabsEl) {
       if (this.previewModeOptions) {
-        const firstOnly = Boolean(this.previewModeOptions.firstPageOnly);
-        const compress = Boolean(this.previewModeOptions.compress);
-        this.attTabsEl.style.display = "flex";
-        this.attTabsEl.innerHTML = `
-          <span style="font-size:11px; font-weight:600; color:var(--text-muted); margin-right:4px;">Páginas:</span>
-          <button type="button" class="btn btn-xs ${!firstOnly ? "btn-primary" : "btn-secondary"}" data-preview-mode="full" style="font-size:11px; padding:3px 9px; border-radius:12px;">📚 Inteiro</button>
-          <button type="button" class="btn btn-xs ${firstOnly ? "btn-primary" : "btn-secondary"}" data-preview-mode="first" style="font-size:11px; padding:3px 9px; border-radius:12px;">📄 1ª pág.</button>
-          <span style="width:1px; height:16px; background:var(--border-color); margin:0 4px;"></span>
-          <span style="font-size:11px; font-weight:600; color:var(--text-muted); margin-right:4px;">Qualidade:</span>
-          <button type="button" class="btn btn-xs ${!compress ? "btn-primary" : "btn-secondary"}" data-preview-qual="high" style="font-size:11px; padding:3px 9px; border-radius:12px;">💎 Máxima</button>
-          <button type="button" class="btn btn-xs ${compress ? "btn-primary" : "btn-secondary"}" data-preview-qual="compact" style="font-size:11px; padding:3px 9px; border-radius:12px;">🗜️ Compactado</button>
-        `;
-        this.attTabsEl.querySelectorAll("[data-preview-mode]").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            const wantFirst = btn.dataset.previewMode === "first";
-            if (wantFirst !== firstOnly && this.previewModeOptions?.onToggle) {
-              this.previewModeOptions.onToggle({ firstPageOnly: wantFirst, compress });
-            }
-          });
-        });
-        this.attTabsEl.querySelectorAll("[data-preview-qual]").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            const wantCompress = btn.dataset.previewQual === "compact";
-            if (wantCompress !== compress && this.previewModeOptions?.onToggle) {
-              this.previewModeOptions.onToggle({ firstPageOnly: firstOnly, compress: wantCompress });
-            }
-          });
-        });
+        this.renderModeBar();
       } else {
         this.attTabsEl.style.display = "none";
         this.attTabsEl.innerHTML = "";

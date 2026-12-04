@@ -13,6 +13,9 @@
 - Nova aba **📚 Processos** na Banca avaliadora: todos os processos com barema (e código), período, data da sessão, inscritos, ausentes, revisados, data de criação e situação (sem candidatos / em avaliação / pronto para a ata), com busca e as ações Abrir, Editar, Duplicar (sem os candidatos) e Excluir.
 - Correção: o barema importado de um .json na inscrição era salvo sem identificador (todos no mesmo lugar, substituindo o anterior).
 
+### Preview de comprovantes
+- O 👁️ Preview comprovantes agora permite escolher o **layout** do PDF entre os 6 designs do gerador (Moderno, Clean, Acadêmico, Executivo, Editorial e Ofício). A escolha fica na janela de abertura e também na barra do visualizador, onde trocar o layout remonta o PDF na hora. O último layout usado fica guardado.
+
 ### Sobre › Usuários
 - Nova aba **👥 Usuários** em Sobre. Mostra:
   - cartões com o total de usuários, os ativos em 30 dias, 7 dias e hoje, os novos do dia, as aberturas do app e quantos estados, países e cidades o app já alcançou;

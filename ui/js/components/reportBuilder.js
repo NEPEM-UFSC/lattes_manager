@@ -80,7 +80,7 @@ export function loadLibs() {
  * que têm comprovante, agrupados por atividade (ordem do gerador) → ano mais recente → título.
  * Devolve o resultado de `buildReport` ({ bytes, pages, attached, failed }) ou null se não houver comprovantes.
  */
-export async function buildCategoryPreview(cat, records, { onProgress, firstPageOnly = false, compress = false } = {}) {
+export async function buildCategoryPreview(cat, records, { onProgress, firstPageOnly = false, compress = false, design = DEFAULT_THEME } = {}) {
   const schema = CATEGORY_SCHEMAS[cat];
   const recs = (records || []).filter((r) => r.path && String(r.path).trim());
   if (!schema || !recs.length) return null;
@@ -115,6 +115,7 @@ export async function buildCategoryPreview(cat, records, { onProgress, firstPage
     includeResumo: false,
     firstPageOnly: Boolean(firstPageOnly),
     compress: Boolean(compress),
+    design: getTheme(design).id,
     qr: false,
     qrCols: 4,
     sections: [

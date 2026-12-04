@@ -34,6 +34,7 @@ import { ChartsView } from "./components/charts.js";
 import { SettingsView, DEFAULT_QUALIS } from "./components/settings.js";
 import { XmlImportModal } from "./components/xmlImport.js";
 import { ReportBuilder, buildCategoryPreview } from "./components/reportBuilder.js";
+import { REPORT_THEMES, getTheme } from "./pdf/themes.js";
 import { LinkerModal } from "./components/linker.js";
 import { ProofPickerModal } from "./components/proofPicker.js";
 import { FilterBar, matchesSearch } from "./components/filterBar.js";
@@ -384,10 +385,11 @@ class App {
     }
   }
 
-  askPreviewMode(groupName, count, filtered) {
+  askPreviewMode(groupName, count, filtered, designInicial) {
     return new Promise((resolve) => {
       // Padrão sempre alta resolução (compress = false)
       let compress = false;
+      let design = getTheme(designInicial).id;
 
       const overlay = document.createElement("div");
       overlay.className = "modal-overlay";
@@ -409,6 +411,10 @@ class App {
                 <button type="button" data-qual="compact" class="${compress ? "on" : ""}" style="flex:1; font-size:12px;">🗜️ Compactado (leve)</button>
               </div>
             </div>
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              <span style="font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.4px; color:var(--text-muted);">Layout do PDF</span>
+              <select data-design class="form-select" style="width:100%;">${REPORT_THEMES.map((t) => `<option value="${t.id}" ${t.id === design ? "selected" : ""}>${t.name} — ${t.desc}</option>`).join("")}</select>
+            </div>
             <div style="display:flex; flex-direction:column; gap:8px;">
               <span style="font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.4px; color:var(--text-muted);">Páginas de cada comprovante</span>
               <button type="button" class="btn btn-primary" data-mode="first" style="justify-content:flex-start; text-align:left; padding:12px 14px; height:auto; display:flex; flex-direction:column; align-items:flex-start; gap:3px;">
@@ -428,6 +434,7 @@ class App {
       `;
       document.getElementById("app")?.appendChild(overlay);
 
+      overlay.querySelector("[data-design]")?.addEventListener("change", (e) => { design = e.target.value; });
       overlay.querySelectorAll("[data-qual]").forEach((btn) => {
         btn.addEventListener("click", () => {
           compress = btn.dataset.qual === "compact";
@@ -437,7 +444,7 @@ class App {
 
       const finish = (firstPageOnly) => {
         overlay.remove();
-        resolve(firstPageOnly === null ? null : { firstPageOnly, compress });
+        resolve(firstPageOnly === null ? null : { firstPageOnly, compress, design });
       };
       overlay.querySelector('[data-mode="first"]')?.addEventListener("click", () => finish(true));
       overlay.querySelector('[data-mode="full"]')?.addEventListener("click", () => finish(false));
@@ -467,21 +474,26 @@ class App {
 
     let firstPageOnly = false;
     let compress = false;
+    // layout (design do PDF): o último escolhido fica guardado
+    let design = getTheme(await api.getSetting("preview_design").catch(() => null)).id;
     if (forceOpts !== null && typeof forceOpts === "object") {
       firstPageOnly = Boolean(forceOpts.firstPageOnly);
       compress = Boolean(forceOpts.compress);
+      if (forceOpts.design) design = getTheme(forceOpts.design).id;
     } else if (forceOpts !== null) {
       firstPageOnly = Boolean(forceOpts);
       compress = false;
     } else {
-      const chosen = await this.askPreviewMode(schema.group, recs.length, filtered);
+      const chosen = await this.askPreviewMode(schema.group, recs.length, filtered, design);
       if (chosen === null) return;
       firstPageOnly = chosen.firstPageOnly;
       compress = chosen.compress;
+      design = chosen.design;
     }
+    api.setSetting("preview_design", design).catch(() => { });
 
     const title = `Comprovantes · ${schema.group}`;
-    const modeTxt = `${firstPageOnly ? "1ª pág." : "inteiro"} · ${compress ? "compactado" : "máxima"}`;
+    const modeTxt = `${firstPageOnly ? "1ª pág." : "inteiro"} · ${compress ? "compactado" : "máxima"} · ${getTheme(design).name}`;
     const sub = `Pré-visualização (${modeTxt}) · ${recs.length} comprovante(s)${filtered ? " (conforme filtros)" : ""}`;
     const token = this.previewer.openPending(title, sub);
     this._buildingPreview = true;
@@ -489,6 +501,7 @@ class App {
       const res = await buildCategoryPreview(cat, recs, {
         firstPageOnly,
         compress,
+        design,
         onProgress: ({ done, total, label }) =>
           this.previewer.setProgress(token, `${done}/${total} · ${label}`, (done / total) * 100),
       });
@@ -528,6 +541,7 @@ class App {
           absPath,
           firstPageOnly,
           compress,
+          design,
           onToggle: (next) => this.previewCategoryProofs(next),
         }
       );
