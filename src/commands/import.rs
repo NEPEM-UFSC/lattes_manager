@@ -324,6 +324,33 @@ pub async fn analyze_document(
         let valid: std::collections::HashSet<String> =
             crate::tools::all_categories(&conn).into_iter().collect();
         a.sugestoes = crate::classify::suggest_cached(&conn, &docs, &text, &name, &valid, None);
+        // pista decisiva: documento de defesa. O papel do pesquisador (membro, presidente ou
+        // aluno) decide entre bancas, orientações e formação, acima do que o modelo aprendeu.
+        let pessoa = if chars >= 60 {
+            researcher_name(&conn, &state.root_dir)
+        } else {
+            None
+        };
+        let papel = pessoa
+            .as_ref()
+            .and_then(|(n, c)| crate::classify::papel_na_defesa(&text, n, c));
+        // presidente/orientador: orientação, mas banca fica como segunda opção (o orientador
+        // também compõe a banca e há quem cadastre a declaração nas duas)
+        let pisos: &[(&str, f64)] = match papel {
+            Some("orientacoes") => &[("orientacoes", 0.65), ("bancas", 0.25)],
+            Some("bancas") => &[("bancas", 0.85)],
+            Some("formacao") => &[("formacao", 0.85)],
+            None if crate::classify::is_defesa(&text) => &[("bancas", 0.6)],
+            _ => &[],
+        };
+        let pisos: Vec<(&str, f64)> = pisos
+            .iter()
+            .copied()
+            .filter(|(c, _)| valid.contains(*c))
+            .collect();
+        if !pisos.is_empty() {
+            crate::classify::priorizar(&mut a.sugestoes, &pisos);
+        }
         a.sugestoes.truncate(5);
         // o papel descrito no documento (ouvinte, apresentação, banca de mestrado...) escolhe o tipo
         if let Some((papel, _)) = crate::classify::detect_papel(&text) {
@@ -334,17 +361,24 @@ pub async fn analyze_document(
                 }
             }
         }
+        // procura registros só nas categorias plausíveis (até 3, com ao menos metade da
+        // confiança da primeira); o DOI continua ligando à produção em qualquer caso
+        let p0 = a.sugestoes.first().map(|s| s.prob).unwrap_or(0.0);
         let top: Vec<String> = a
             .sugestoes
             .iter()
+            .filter(|s| s.prob >= p0 * 0.5)
             .take(3)
             .map(|s| s.category.clone())
             .collect();
-        a.registros = crate::classify::match_records(&conn, &text, &top);
-        if chars >= 60 {
-            if let Some((nome, cit)) = researcher_name(&conn, &state.root_dir) {
-                a.cita_usuario = Some(crate::classify::mentions_person(&text, &nome, &cit));
-            }
+        a.registros = crate::classify::match_records(
+            &conn,
+            &text,
+            &top,
+            pessoa.as_ref().map(|(n, c)| (n.as_str(), c.as_str())),
+        );
+        if let Some((nome, cit)) = &pessoa {
+            a.cita_usuario = Some(crate::classify::mentions_person(&text, nome, cit));
         }
         Ok(a)
     })

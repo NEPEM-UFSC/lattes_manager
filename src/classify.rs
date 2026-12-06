@@ -419,7 +419,9 @@ fn cues(f: &str, raw: &str) -> HashMap<&'static str, f64> {
     {
         add("atuacao", 5.0);
     }
-    if has("banca") && (has("examinadora") || has("avaliadora") || has("defesa") || has("membro")) {
+    if (has("banca") && (has("examinadora") || has("avaliadora") || has("defesa") || has("membro")))
+        || is_defesa_folded(f)
+    {
         add("bancas", 5.0);
     }
     if (has("orientador") || has("orientacao") || has("orientou") || has("coorientador"))
@@ -1013,6 +1015,24 @@ pub fn extract_fields(text: &str) -> Fields {
                 .map(|c| clean_phrase(c[1].split([',', '.']).next().unwrap_or(&c[1])))
         });
     f.titulo = titulo.filter(|t| t.len() >= 12);
+    // bancas e defesas têm modelos próprios (declarações, atas, atestados, formulários):
+    // candidato e título saem de regras específicas, com prioridade sobre as genéricas
+    let banca =
+        f.papel.is_some() && detect_papel(text).is_some_and(|(p, _)| p.starts_with("banca"));
+    if banca || is_defesa(text) {
+        if let Some(n) = aluno_defesa(text) {
+            f.aluno = Some(n);
+        } else if f.aluno.as_deref().is_some_and(|n| {
+            n.split_whitespace()
+                .any(|w| NAO_PESSOA.contains(&chave(w).as_str()))
+        }) {
+            // cabeçalho de tabela ("Aluno Título Data…") não é nome
+            f.aluno = None;
+        }
+        if let Some(t) = titulo_defesa(text) {
+            f.titulo = Some(t);
+        }
+    }
     f.descricao = r[5]
         .find(text)
         .map(|m| clean_phrase(m.as_str()))
@@ -1023,6 +1043,422 @@ pub fn extract_fields(text: &str) -> Fields {
         .map(|c| clean_phrase(&c[1]))
         .filter(|s| s.len() >= 4);
     f
+}
+
+// ---------------- bancas e defesas: candidato e título ----------------
+
+/// Palavras que encerram um nome: o campo seguinte do documento.
+const FIM_NOME: &[&str] = &[
+    "orientador",
+    "orientadora",
+    "coorientador",
+    "coorientadora",
+    "observacao",
+    "observacoes",
+    "titulo",
+    "title",
+    "data",
+    "date",
+    "email",
+    "matricula",
+    "enrollment",
+    "programa",
+    "program",
+    "curso",
+    "course",
+    "doutorado",
+    "mestrado",
+    "graduacao",
+    "level",
+    "nivel",
+    "cpf",
+    "departamento",
+    "department",
+    "aprovado",
+    "aprovada",
+    "approved",
+    "nota",
+    "area",
+    "linha",
+    "prof",
+    "profa",
+    "dr",
+    "dra",
+    "me",
+    "esp",
+    "msc",
+    "phd",
+];
+/// Palavras de instituição: um "nome" com elas não é de pessoa ("Sistema Integrado de Gestão…").
+const NAO_PESSOA: &[&str] = &[
+    "sistema",
+    "universidade",
+    "university",
+    "instituto",
+    "faculdade",
+    "centro",
+    "coordenacao",
+    "secretaria",
+    "gestao",
+    "atividades",
+    "academicas",
+    "academico",
+    "integrado",
+    "federal",
+    "estadual",
+    "ministerio",
+    "comissao",
+    "banca",
+    "defesa",
+    "agronomia",
+    "pos",
+    "titulo",
+    "data",
+    "qualificacao",
+    "mestrado",
+    "doutorado",
+    "programa",
+    "curso",
+];
+const PARTICULAS: &[&str] = &["de", "da", "do", "das", "dos", "e"];
+
+/// Só letras e números, sem acento e em minúsculas ("E-mail" → "email").
+fn chave(w: &str) -> String {
+    crate::db::fold(w)
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
+/// Lê um nome próprio no começo de `s`: palavras com inicial maiúscula (e partículas "de",
+/// "da"…), até 7, parando na pontuação, numa palavra minúscula ou no rótulo de outro campo.
+fn ler_nome(s: &str) -> Option<String> {
+    let mut nome: Vec<String> = Vec::new();
+    let mut pendentes: Vec<String> = Vec::new(); // partículas à espera da próxima palavra
+    for bruto in s.split_whitespace().take(16) {
+        let curta = bruto.chars().filter(|c| c.is_alphabetic()).count() <= 1;
+        let fim = bruto.ends_with([',', ';', ':', '/']) || (bruto.ends_with('.') && !curta);
+        let w = bruto.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-');
+        if w.is_empty() {
+            break;
+        }
+        let k = chave(w);
+        if PARTICULAS.contains(&k.as_str()) && w.chars().next().is_some_and(|c| c.is_lowercase()) {
+            if nome.is_empty() {
+                return None;
+            }
+            pendentes.push(w.to_string());
+            continue;
+        }
+        let maiuscula = w.chars().next().is_some_and(|c| c.is_uppercase());
+        let letras = w.chars().filter(|c| c.is_alphabetic()).count();
+        // "Orientador(a)" → "orientadora": compara também o começo da palavra
+        let prefixo = chave(w.split(|c: char| !c.is_alphanumeric()).next().unwrap_or(w));
+        if !maiuscula
+            || letras < 2
+            || FIM_NOME.contains(&k.as_str())
+            || FIM_NOME.contains(&prefixo.as_str())
+        {
+            break;
+        }
+        nome.append(&mut pendentes);
+        nome.push(w.to_string());
+        if fim || nome.len() >= 7 {
+            break;
+        }
+    }
+    // "Agronomia ANDERSON CRESTANI PEREIRA": com parte em CAIXA ALTA, fica só ela
+    let alta = |w: &String| {
+        w.chars().filter(|c| c.is_alphabetic()).count() >= 2 && !w.chars().any(|c| c.is_lowercase())
+    };
+    if nome.iter().any(alta)
+        && !nome
+            .iter()
+            .all(|w| alta(w) || PARTICULAS.contains(&chave(w).as_str()))
+    {
+        let ini = nome.iter().position(alta).unwrap_or(0);
+        let fim = nome.iter().rposition(alta).unwrap_or(nome.len() - 1);
+        nome = nome[ini..=fim].to_vec();
+    }
+    let palavras = nome
+        .iter()
+        .filter(|w| !PARTICULAS.contains(&chave(w).as_str()))
+        .count();
+    if palavras < 2 || nome.iter().any(|w| NAO_PESSOA.contains(&chave(w).as_str())) {
+        return None;
+    }
+    let n = nome.join(" ");
+    Some(if n == n.to_uppercase() {
+        title_case(&n)
+    } else {
+        n
+    })
+}
+
+/// Pula o que fica entre a palavra-chave e o nome: "de doutorado", "em Agronomia",
+/// "de doutorado da UFV"… (até 4 palavras minúsculas e, depois de "da"/"do", uma sigla).
+fn pular_prefixo(s: &str) -> &str {
+    let mut resto = s.trim_start();
+    let mut pulou = 0;
+    let mut ultima = String::new();
+    loop {
+        let w = resto.split_whitespace().next().unwrap_or("");
+        let minuscula = w.chars().next().is_some_and(|c| c.is_lowercase());
+        let sigla = ["da", "do", "de"].contains(&ultima.as_str())
+            && (2..=5).contains(&w.chars().filter(|c| c.is_alphabetic()).count())
+            && !w.chars().any(|c| c.is_lowercase());
+        let proxima_nome = resto[w.len()..]
+            .split_whitespace()
+            .next()
+            .is_some_and(|x| x.chars().next().is_some_and(|c| c.is_uppercase()));
+        if w.is_empty() || pulou >= 5 || !(minuscula || (sigla && proxima_nome)) {
+            return resto;
+        }
+        ultima = chave(w);
+        resto = resto[w.len()..].trim_start();
+        pulou += 1;
+    }
+}
+
+/// Candidato numa banca ou defesa: o nome depois de "acadêmico(a)", "discente",
+/// "pós-graduando(a)", "Student:", "defesa de tese de", "apresentada por", "de autoria de"…
+pub fn aluno_defesa(text: &str) -> Option<String> {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let r = R.get_or_init(|| {
+        re(r"(?i:\b(?:acad.mic[oa]|discente|alun[oa]|estudante|candidat[oa]|mestrand[oa]|doutorand[oa]|graduand[oa]|p.s-graduand[oa]|orientand[oa]|student|candidate)\b(?:\s*\(\s*[ao]s?\s*\))?|\b(?:tese|disserta..o|qualifica..o|monografia|tcc)\s+(?:de\s+(?:doutorado|mestrado)\s+)?d[eoa]s?\b|\b(?:apresentad[oa]|defendid[oa]|submetid[oa])\s+(?:\(a\)\s+)?(?:por|pel[oa])\b|\bde\s+autoria\s+d[eoa]s?\b|\bautor(?:a|\(a\))?(?:\s*/\s*p.s-graduand[oa](?:\(a\))?)?\s*:)\s*[:\-–]?\s*")
+    });
+    let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    r.find_iter(&t)
+        .find_map(|m| ler_nome(pular_prefixo(&t[m.end()..])))
+}
+
+/// A palavra está toda em maiúsculas (tem letra e nenhuma minúscula)?
+fn caixa_alta(w: &str) -> bool {
+    w.chars().any(|c| c.is_alphabetic()) && !w.chars().any(|c| c.is_lowercase())
+}
+
+fn frase(t: &str) -> String {
+    let mut c = t.chars();
+    c.next()
+        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+        .unwrap_or_default()
+}
+
+/// Título em CAIXA ALTA no começo de `s`: segue enquanto as palavras estão em maiúsculas,
+/// atravessa parênteses e nomes científicos ("DE Azospirillum brasiliense E") e para na
+/// primeira palavra comum ("no curso de…", "sendo…"), num rótulo ("Autor:") ou no fim da frase.
+fn titulo_caixa_alta(s: &str) -> Option<String> {
+    let ws: Vec<&str> = s.split_whitespace().take(80).collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut parenteses = 0i32;
+    for (i, w) in ws.iter().enumerate() {
+        let dentro = parenteses > 0 || w.starts_with('(');
+        let alta = caixa_alta(w);
+        if !alta && !dentro && w.ends_with(':') {
+            break;
+        }
+        // depois de "…TRIGO," uma palavra comum encerra o título ("…, no curso de AGRONOMIA")
+        if !alta && !dentro && out.last().is_some_and(|p| p.ends_with(',')) {
+            break;
+        }
+        // um trecho em minúsculas só entra se começar com maiúscula (o gênero de um nome
+        // científico): "DE Azospirillum brasiliense E" sim, "TRIGO no curso de AGRONOMIA" não
+        if !alta
+            && !dentro
+            && i > 0
+            && caixa_alta(ws[i - 1])
+            && !w.chars().next().is_some_and(char::is_uppercase)
+        {
+            break;
+        }
+        let segue = alta
+            || dentro
+            || ws[i + 1..].iter().take(3).any(|x| {
+                caixa_alta(x)
+                    && !x.ends_with(':')
+                    && x.chars().filter(|c| c.is_alphabetic()).count() >= 2
+            });
+        if !segue {
+            break;
+        }
+        let fecha = w.contains(')');
+        parenteses += w.matches('(').count() as i32 - w.matches(')').count() as i32;
+        out.push(if alta && !dentro {
+            w.to_lowercase()
+        } else {
+            w.to_string()
+        });
+        let letras = w.chars().filter(|c| c.is_alphabetic()).count();
+        if parenteses <= 0 && w.ends_with('.') && (letras > 1 || fecha) {
+            break;
+        }
+    }
+    let t = frase(&clean_phrase(&out.join(" ")));
+    (t.split_whitespace().count() >= 3).then_some(t)
+}
+
+/// Título entre aspas (" “ '' ”) no começo de `s`, mesmo quebrado em várias linhas.
+fn titulo_aspas(s: &str) -> Option<String> {
+    let s = s.trim_start();
+    let abre = ["''", "\"", "“", "”", "«", "'"]
+        .into_iter()
+        .find(|q| s.starts_with(q))?;
+    let resto = &s[abre.len()..];
+    let fim = ["”", "\"", "''", "»", "“"]
+        .iter()
+        .filter_map(|q| resto.find(q))
+        .min()?;
+    let t = clean_phrase(&resto[..fim]);
+    if t.chars().count() < 12 || t.split_whitespace().count() < 3 || fim > 600 {
+        return None;
+    }
+    // título todo em maiúsculas vira frase ("Efeitos do enxofre…")
+    Some(if caixa_alta(&t) {
+        frase(&t.to_lowercase())
+    } else {
+        t
+    })
+}
+
+/// Título em texto corrido no começo de `s`: até o que vem depois do título no documento
+/// ("do(a) acadêmico", ", em cumprimento", " no Programa", "Data de defesa"…).
+fn titulo_corrido(s: &str) -> Option<String> {
+    let low = s.to_ascii_lowercase();
+    let fim = [
+        " do(a)",
+        " da acad",
+        " do acad",
+        ", realizad",
+        " realizad",
+        " foi ",
+        " de autoria",
+        ". ",
+        ", em cumprimento",
+        ", sob ",
+        " no programa",
+        " data de defesa",
+        " data da defesa",
+        " em sess",
+        " apresentad",
+        " discente",
+        " orientador",
+    ]
+    .iter()
+    .filter_map(|k| low.find(k))
+    .min()
+    .unwrap_or(s.len())
+    .min(300);
+    let mut corte = fim;
+    while !s.is_char_boundary(corte) {
+        corte -= 1;
+    }
+    let x = clean_phrase(&s[..corte]);
+    (x.split_whitespace().count() >= 3 && x.chars().next().is_some_and(|c| c.is_uppercase()))
+        .then_some(x)
+}
+
+/// Título do trabalho numa banca ou defesa.
+pub fn titulo_defesa(text: &str) -> Option<String> {
+    const PARA: &[&str] = &[
+        "approved",
+        "aprovad",
+        "reprovad",
+        "failed",
+        "data",
+        "date",
+        "members",
+        "membros",
+        "banca",
+        "orientador",
+        "resultado",
+        "result",
+        "discente",
+        "student",
+        "observa",
+        "nota",
+    ];
+    // formulário: "Título" (ou "Title", "Título da Tese") sozinho numa linha e o título nas
+    // seguintes, ou na mesma linha ("TÍTULO Análise de…")
+    let linhas: Vec<&str> = text.lines().map(str::trim).collect();
+    for (i, l) in linhas.iter().enumerate() {
+        let f = crate::db::fold(l);
+        let Some(rotulo) = [
+            "titulo da tese",
+            "titulo da dissertacao",
+            "titulo do trabalho",
+            "titulo",
+            "title",
+        ]
+        .into_iter()
+        .find(|r| {
+            f.starts_with(r)
+                && f[r.len()..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !c.is_alphanumeric())
+        }) else {
+            continue;
+        };
+        let mesma = l
+            .char_indices()
+            .nth(rotulo.chars().count())
+            .map(|(b, _)| l[b..].trim_start_matches([':', ' ', '-']).trim())
+            .unwrap_or("");
+        let corpo: Vec<&str> = if mesma.split_whitespace().count() >= 3 {
+            vec![mesma]
+        } else {
+            linhas[i + 1..]
+                .iter()
+                .skip_while(|x| x.is_empty())
+                .take_while(|x| {
+                    let g = crate::db::fold(x);
+                    !x.is_empty() && !PARA.iter().any(|k| g.starts_with(k))
+                })
+                .take(4)
+                .copied()
+                .collect()
+        };
+        let junto = corpo.join(" ");
+        if let Some(t) = titulo_aspas(&junto) {
+            return Some(t);
+        }
+        let t = clean_phrase(&junto);
+        if t.split_whitespace().count() >= 3 {
+            return Some(if caixa_alta(&t) {
+                frase(&t.to_lowercase())
+            } else {
+                t
+            });
+        }
+    }
+    let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    // "intitulado …", "defesa do trabalho …", "apresentou o trabalho …", "com o título …":
+    // entre aspas, em CAIXA ALTA ou em texto corrido
+    static R: OnceLock<Regex> = OnceLock::new();
+    let r = R.get_or_init(|| {
+        re(r"(?i)\b(?:in\s?titulad[oa]|se\s+intitula|com\s+o\s+t.tulo|sob\s+o\s+t.tulo|t.tulo(?:\s+do\s+trabalho|\s+da\s+tese|\s+da\s+disserta..o)?\s*:|defesa\s+do\s+trabalho|apresentou\s+o\s+trabalho(?:\s+de\s+conclus.o\s+de\s+curso)?)\s*:?\s*")
+    });
+    for m in r.find_iter(&t) {
+        let resto = &t[m.end()..];
+        if let Some(x) = titulo_aspas(resto) {
+            return Some(x);
+        }
+        if resto.split_whitespace().next().is_some_and(caixa_alta) {
+            if let Some(x) = titulo_caixa_alta(resto) {
+                return Some(x);
+            }
+            continue;
+        }
+        if let Some(x) = titulo_corrido(resto) {
+            return Some(x);
+        }
+    }
+    // "Banca de Qualificação "…"", "Defesa de Tese "…"": só entre aspas
+    static Q: OnceLock<Regex> = OnceLock::new();
+    let q = Q.get_or_init(|| {
+        re(r"(?i)\b(?:qualifica..o|defesa|tese|disserta..o|trabalho)(?:\s+de\s+(?:tese|disserta..o|mestrado|doutorado))?\s*[:,]?\s*")
+    });
+    q.find_iter(&t).find_map(|m| titulo_aspas(&t[m.end()..]))
 }
 
 /// O trecho antes de uma data indica que ela é a data da atividade (e não a de emissão)?
@@ -1055,28 +1491,89 @@ pub fn detect_papel(text: &str) -> Option<(&'static str, &'static str)> {
     let f = folded(text);
     let has = |w: &str| f.contains(w);
     let raw = crate::db::fold(text);
-    let banca = has("banca") || has("comissao examinadora") || has("comissao julgadora");
-    if has("coorientador")
-        || has("coorientacao")
-        || raw.contains("co-orient")
-        || raw.contains("co orient")
+    let banca = has("banca")
+        || has("comissao examinadora")
+        || has("comissao julgadora")
+        || is_defesa_folded(&f);
+    // numa ata de defesa a coorientação costuma ser de outro membro: lá vale a banca
+    if !banca
+        && (has("coorientador")
+            || has("coorientacao")
+            || raw.contains("co-orient")
+            || raw.contains("co orient"))
     {
         return Some(("coorientacao", "Coorientação"));
     }
     if banca {
-        if has("qualificacao") {
-            return Some(("banca_qualificacao", "Banca de qualificação"));
+        // nível: o declarado no documento ("Nível: Doutorado", "Curso: Mestrado em…") vem
+        // antes do aluno (doutorando/mestrando), do trabalho (tese/dissertação) e das demais
+        // menções, porque os membros costumam ter "Doutorado" como titulação
+        let nivel = if has("level doutorado")
+            || has("nivel doutorado")
+            || has("level phd")
+            || has("curso doutorado")
+        {
+            Some('D')
+        } else if has("level mestrado")
+            || has("nivel mestrado")
+            || has("level master")
+            || has("curso mestrado")
+        {
+            Some('M')
+        } else if has("doutorand") || has("doctoral student") || has("phd student") {
+            Some('D')
+        } else if has("mestrand") || has("master student") {
+            Some('M')
+        } else if has("tese") || has("thesis") || has("doctoral") || has("doctorate") {
+            Some('D')
+        } else if has("dissertacao") || has("dissertation") {
+            Some('M')
+        } else if has("doutorado") || has("phd") {
+            Some('D')
+        } else if has("mestrado") || has("master") {
+            Some('M')
+        } else {
+            None
+        };
+        let qualificacao = has("qualificacao")
+            || has("qualifying exam")
+            || has("qualification exam")
+            || (has("projeto pesquisa") && has("seminario"));
+        if qualificacao {
+            // "Qualificação ao Mestrado" vale mais que a lista "bancas de Mestrado, Doutorado…"
+            let nivel = if has("qualificacao mestrado") || has("qualificacao master") {
+                Some('M')
+            } else if has("qualificacao doutorado") || has("qualificacao phd") {
+                Some('D')
+            } else {
+                nivel
+            };
+            return Some(match nivel {
+                Some('D') => (
+                    "banca_qualif_doutorado",
+                    "Banca de qualificação de doutorado",
+                ),
+                Some('M') => ("banca_qualif_mestrado", "Banca de qualificação de mestrado"),
+                _ => ("banca_qualificacao", "Banca de qualificação"),
+            });
         }
         if has("concurso") {
             return Some(("banca_concurso", "Banca de concurso"));
         }
-        if has("doutorado") || has("tese") {
-            return Some(("banca_doutorado", "Banca de doutorado"));
+        match nivel {
+            Some('D') => return Some(("banca_doutorado", "Banca de doutorado")),
+            Some('M') => return Some(("banca_mestrado", "Banca de mestrado")),
+            _ => {}
         }
-        if has("mestrado") || has("dissertacao") {
-            return Some(("banca_mestrado", "Banca de mestrado"));
-        }
-        if has("conclusao curso") || has("tcc") || has("graduacao") {
+        if has("conclusao curso")
+            || has("tcc")
+            || (has("graduacao") && !has("pos graduacao"))
+            || has("curso graduacao")
+            || has("academico")
+            || has("academica")
+            || has("graduando")
+            || has("undergraduate")
+        {
             return Some(("banca_tcc", "Banca de TCC"));
         }
         return Some(("banca", "Banca"));
@@ -1132,6 +1629,8 @@ fn papel_keywords(papel: &str) -> &'static [&'static str] {
         "banca_mestrado" => &["mestr", "dissert"],
         "banca_tcc" => &["conclus", "tcc", "gradua"],
         "banca_qualificacao" => &["qualific"],
+        "banca_qualif_doutorado" => &["qualific", "doutor"],
+        "banca_qualif_mestrado" => &["qualific", "mestr"],
         "banca_concurso" => &["concurso"],
         "coorientacao" => &["coorient", "co orient"],
         _ => &[],
@@ -1144,15 +1643,176 @@ pub fn refine_tipo(papel: &str, tipos: &[String]) -> Option<String> {
     if keys.is_empty() {
         return None;
     }
+    // "Qualificação de doutorado" também tem "doutor": só vale para o papel de qualificação
+    let exclui: &[&str] = match papel {
+        "banca_qualificacao" | "banca_qualif_doutorado" | "banca_qualif_mestrado" => &["concurso"],
+        "banca_concurso" => &["qualific"],
+        p if p.starts_with("banca") => &["qualific", "concurso"],
+        _ => &[],
+    };
     tipos
         .iter()
         .map(|t| {
             let f = crate::db::fold(t).replace('-', " ");
-            (keys.iter().filter(|k| f.contains(*k)).count(), t)
+            let hits = keys.iter().filter(|k| f.contains(*k)).count() as i64;
+            let fora = exclui.iter().any(|k| f.contains(k));
+            (if fora { 0 } else { hits }, t)
         })
         .filter(|(n, _)| *n > 0)
-        .max_by_key(|(n, _)| *n)
+        // mais palavras-chave; no empate, o nome mais curto ("Doutorado" antes de "Doutorado sanduíche")
+        .max_by(|a, b| a.0.cmp(&b.0).then(b.1.len().cmp(&a.1.len())))
         .map(|(_, t)| t.clone())
+}
+
+/// Documento de defesa (ata, formulário ou certificado de banca), em português ou inglês.
+/// `f` = texto já dobrado por `folded` (sem acentos, sem palavras curtas nem de ligação).
+fn is_defesa_folded(f: &str) -> bool {
+    let has = |w: &str| f.contains(w);
+    let comissao = has("banca examinadora")
+        || has("banca avaliadora")
+        || has("comissao examinadora")
+        || has("comissao julgadora")
+        || has("examination board")
+        || has("examining board")
+        || has("examination committee")
+        || has("examining committee")
+        || has("thesis committee")
+        || has("dissertation committee")
+        || has("defense committee")
+        || has("defence committee")
+        || has("board examiners");
+    let defesa = has("defesa")
+        || has("defense")
+        || has("defence")
+        || has("sessao publica")
+        || has("apresentacao tcc")
+        || has("apresentacao trabalho conclusao");
+    (comissao && defesa)
+        || has("thesis defense")
+        || has("thesis defence")
+        || has("dissertation defense")
+        || has("dissertation defence")
+        || has("defense form")
+        || has("defesa tese")
+        || has("defesa dissertacao")
+        || has("ata defesa")
+}
+
+pub fn is_defesa(text: &str) -> bool {
+    is_defesa_folded(&folded(text))
+}
+
+/// Papel do pesquisador num documento de defesa, pela linha em que o nome dele aparece:
+/// presidente/orientador → "orientacoes"; aluno/candidato → "formacao" (a defesa é dele);
+/// só membro → "bancas". None = não é defesa ou o nome não aparece.
+pub fn papel_na_defesa(text: &str, nome: &str, citacoes: &str) -> Option<&'static str> {
+    if !is_defesa(text) || !mentions_person(text, nome, citacoes) {
+        return None;
+    }
+    // "Declaramos que A, B e C, sob a presidência e orientação do(a) primeiro(a), participaram da
+    // banca…" (declarações da UFSC): o primeiro da lista é o orientador
+    // só letras, números, vírgula e ponto e vírgula (o OCR deixa "orientacao#do(a)")
+    let fl = crate::db::fold(text)
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == ',' || c == ';' {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if fl.contains("orientacao do") && (fl.contains("primeiro") || fl.contains("primeira")) {
+        for intro in [
+            "declaramos que ",
+            "certificamos que ",
+            "declaro que ",
+            "certifico que ",
+        ] {
+            if let Some(i) = fl.find(intro) {
+                let lista = &fl[i + intro.len()..];
+                let primeiro = lista.split([',', ';']).next().unwrap_or("");
+                let primeiro = primeiro.split(" e ").next().unwrap_or("");
+                if mentions_person(primeiro, nome, citacoes) {
+                    return Some("orientacoes");
+                }
+                break;
+            }
+        }
+    }
+    let mut papel = "bancas";
+    for linha in text.lines().filter(|l| mentions_person(l, nome, citacoes)) {
+        let f = crate::db::fold(linha);
+        let tem = |ws: &[&str]| ws.iter().any(|w| f.contains(w));
+        if tem(&[
+            "student",
+            "aluno",
+            "aluna",
+            "discente",
+            "candidato",
+            "candidata",
+            "mestrando",
+            "doutorando",
+            "defendente",
+        ]) {
+            return Some("formacao");
+        }
+        if tem(&[
+            "presidente",
+            "president",
+            "orientador",
+            "orientadora",
+            "advisor",
+            "adviser",
+            "supervisor",
+            "chair",
+        ]) {
+            papel = "orientacoes";
+        }
+    }
+    Some(papel)
+}
+
+/// Dá a cada categoria de `pisos` pelo menos a probabilidade indicada (a soma dos pisos deve
+/// ficar abaixo de 1); as demais encolhem na mesma proporção. Usado quando uma pista decisiva
+/// do texto contradiz o modelo.
+pub fn priorizar(sug: &mut Vec<Suggestion>, pisos: &[(&str, f64)]) {
+    for (cat, _) in pisos {
+        if !sug.iter().any(|s| s.category == *cat) {
+            sug.push(Suggestion {
+                category: cat.to_string(),
+                tipo: String::new(),
+                prob: 0.0,
+            });
+        }
+    }
+    let piso_de = |c: &str| pisos.iter().find(|(k, _)| *k == c).map(|(_, p)| *p);
+    let mut fixo = 0.0;
+    for s in sug.iter_mut() {
+        if let Some(p) = piso_de(&s.category) {
+            s.prob = s.prob.max(p);
+            fixo += s.prob;
+        }
+    }
+    let resto: f64 = sug
+        .iter()
+        .filter(|s| piso_de(&s.category).is_none())
+        .map(|s| s.prob)
+        .sum();
+    let sobra = (1.0 - fixo).max(0.0);
+    for s in sug.iter_mut().filter(|s| piso_de(&s.category).is_none()) {
+        s.prob = if resto > 0.0 {
+            s.prob * sobra / resto
+        } else {
+            0.0
+        };
+    }
+    let total: f64 = sug.iter().map(|s| s.prob).sum::<f64>().max(1e-9);
+    sug.iter_mut().for_each(|s| s.prob /= total);
+    sug.sort_by(|a, b| b.prob.total_cmp(&a.prob));
 }
 
 /// O documento cita a pessoa? Basta o primeiro e o último nome, ou o sobrenome de uma
@@ -1326,7 +1986,36 @@ pub fn evaluate(conn: &Connection, docs: &[TrainDoc]) -> Diagnostico {
 // ---------------- registros existentes ----------------
 
 /// Registros SEM comprovante cujo texto aparece no documento (título, aluno, descrição).
-pub fn match_records(conn: &Connection, text: &str, cats: &[String]) -> Vec<RecordMatch> {
+/// Palavras de instituição e de programa: aparecem em quase todo comprovante e não indicam
+/// de qual registro ele é.
+const GENERICAS: &[&str] = &[
+    "programa",
+    "projeto",
+    "curso",
+    "universidade",
+    "federal",
+    "estadual",
+    "departamento",
+    "centro",
+    "graduacao",
+    "pesquisa",
+    "extensao",
+    "nacional",
+    "instituto",
+    "faculdade",
+    "escola",
+    "campus",
+    "brasil",
+];
+
+/// Registros sem comprovante que batem com o documento. `pessoa` = (nome, nomes de citação) do
+/// pesquisador: as palavras do nome dele não contam (estão em quase todo comprovante).
+pub fn match_records(
+    conn: &Connection,
+    text: &str,
+    cats: &[String],
+    pessoa: Option<(&str, &str)>,
+) -> Vec<RecordMatch> {
     let mut out = Vec::new();
     // DOI no documento = ligação certa com a produção de mesmo DOI (em qualquer categoria sugerida)
     let doc_doi = crate::metadata::find_doi(text).map(|d| d.to_ascii_lowercase());
@@ -1363,6 +2052,12 @@ pub fn match_records(conn: &Connection, text: &str, cats: &[String]) -> Vec<Reco
     if doc.len() < 5 {
         return out;
     }
+    let doc_seq = format!(" {} ", folded(text));
+    let mut ignorar: HashSet<String> = GENERICAS.iter().map(|w| w.to_string()).collect();
+    if let Some((nome, cit)) = pessoa {
+        ignorar.extend(tokens(nome));
+        ignorar.extend(tokens(cit));
+    }
     for cat in cats {
         let Ok(recs) = queries::get_records(conn, cat, None, None, None) else {
             continue;
@@ -1379,11 +2074,23 @@ pub fn match_records(conn: &Connection, text: &str, cats: &[String]) -> Vec<Reco
                 .filter_map(|x| x.as_deref())
                 .collect::<Vec<_>>()
                 .join(" ");
-            let mt: Vec<String> = tokens(&main).into_iter().filter(|t| t.len() >= 4).collect();
+            let mt: Vec<String> = tokens(&main)
+                .into_iter()
+                .filter(|t| t.len() >= 4 && !ignorar.contains(t))
+                .collect();
             if mt.len() < 2 {
                 continue;
             }
-            let hit = mt.iter().filter(|t| doc.contains(*t)).count() as f64 / mt.len() as f64;
+            let mut hit = mt.iter().filter(|t| doc.contains(*t)).count() as f64 / mt.len() as f64;
+            // título curto: palavras soltas batem por acaso. Exige o título inteiro, em sequência,
+            // e mesmo assim não passa de ~67% (3 palavras) ou ~83% (4 palavras).
+            if mt.len() <= 4 {
+                let seq = format!(" {} ", folded(&main));
+                if !doc_seq.contains(&seq) {
+                    continue;
+                }
+                hit *= (mt.len() as f64 + 1.0) / 6.0;
+            }
             let aluno_ok = r.aluno.as_deref().map(|a| {
                 let at: Vec<String> = tokens(a);
                 !at.is_empty() && at.iter().all(|t| doc.contains(t))
@@ -1548,7 +2255,24 @@ mod tests {
         );
         assert_eq!(
             p("membro da banca de exame de qualificação de doutorado"),
+            Some("banca_qualif_doutorado")
+        );
+        assert_eq!(
+            p("membro da banca de exame de qualificação"),
             Some("banca_qualificacao")
+        );
+        // a lista "bancas de Mestrado, Doutorado e Exame de Qualificação" não decide o nível
+        assert_eq!(
+            p(
+                "participou das bancas de Mestrado, Doutorado e Exame de Qualificação:
+Qualificação ao Mestrado"
+            ),
+            Some("banca_qualif_mestrado")
+        );
+        // ata de defesa em que outro membro é coorientador continua sendo banca
+        assert_eq!(
+            p("Ata da sessão pública de apresentação do TCC II, sob coorientação da professora X. A banca examinadora"),
+            Some("banca_tcc")
         );
         assert_eq!(
             p("banca do Trabalho de Conclusão de Curso"),
@@ -1603,6 +2327,97 @@ mod tests {
             refine_tipo("banca_qualificacao", &bancas).as_deref(),
             Some("Exame de qualificação")
         );
+        // com "Qualificação de doutorado" entre os tipos, a banca de doutorado continua "Doutorado"
+        let bancas2: Vec<String> = [
+            "Mestrado",
+            "Doutorado",
+            "Qualificação de doutorado",
+            "Qualificação de mestrado",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            refine_tipo("banca_doutorado", &bancas2).as_deref(),
+            Some("Doutorado")
+        );
+        assert_eq!(
+            refine_tipo("banca_qualif_doutorado", &bancas2).as_deref(),
+            Some("Qualificação de doutorado")
+        );
+        assert_eq!(
+            refine_tipo("banca_qualif_mestrado", &bancas2).as_deref(),
+            Some("Qualificação de mestrado")
+        );
+    }
+
+    #[test]
+    fn extrai_candidato_e_titulo_de_bancas() {
+        let casos: &[(&str, &str, &str)] = &[
+            // atestado com título em CAIXA ALTA e nome científico
+            (
+                "ATESTADO
+
+Atestamos para os devidos fins que o (a) acadêmico(a) JOANA 
+
+PRADO apresentou o Trabalho de Conclusão de Curso no curso de AGRONOMIA, no 
+
+ano/semestre 2019/2, com o título EFEITO DE Bradyrhizobium japonicum E DE 
+
+FÓSFORO NA SOJA, sendo Me. Carla Dias (orientadora) e os professores fazendo parte da banca avaliadora.",
+                "Joana Prado",
+                "Efeito de Bradyrhizobium japonicum e de fósforo na soja",
+            ),
+            // ata com título em texto corrido
+            (
+                "ATA DA SESSÃO PÚBLICA DE APRESENTAÇÃO DO TCC II
+foi realizada a sessão pública de apresentação do TCC II do aluno Pedro Alves Lima, matrícula nº 123, intitulado Modelos lineares mistos para ensaios de milho, em cumprimento aos requisitos. A banca examinadora",
+                "Pedro Alves Lima",
+                "Modelos lineares mistos para ensaios de milho",
+            ),
+            // certificado com "estudante" e "nível Doutorado"
+            (
+                "Certificamos que os professores Ana Reis, presidente, e Bruno Costa participaram da Banca de Qualificação da
+estudante Helena Martins Rocha do Programa de Pós-Graduação em Genética, nível Doutorado, ocorrida em 16 de julho de 2026.",
+                "Helena Martins Rocha",
+                "",
+            ),
+            // formulário com rótulo "Título" numa linha e o título na seguinte
+            (
+                "FORMULÁRIO DE DEFESA DE TESE
+Discente: Rafael Souza Neto
+Título
+Seleção genômica em trigo tropical
+Data: 10/03/2025
+Banca examinadora",
+                "Rafael Souza Neto",
+                "Seleção genômica em trigo tropical",
+            ),
+        ];
+        for (texto, aluno, titulo) in casos {
+            let f = extract_fields(texto);
+            assert_eq!(f.aluno.as_deref(), Some(*aluno), "aluno em: {texto}");
+            if titulo.is_empty() {
+                assert_eq!(titulo_defesa(texto), None, "título em: {texto}");
+            } else {
+                assert_eq!(f.titulo.as_deref(), Some(*titulo), "título em: {texto}");
+            }
+        }
+        assert_eq!(
+            detect_papel(casos[2].0).map(|x| x.0),
+            Some("banca_qualif_doutorado")
+        );
+        // cabeçalho de tabela não vira nome de aluno
+        let tabela = "Declaramos que o Prof. X participou da(s) seguinte(s) banca(s) de Mestrado:
+
+Aluno Título Data
+
+Qualificação ao Mestrado
+
+Paulo Teste 24/08/2023";
+        assert!(extract_fields(tabela)
+            .aluno
+            .is_none_or(|n| !n.contains("Título")));
     }
 
     #[test]
@@ -1650,6 +2465,117 @@ mod tests {
         assert!(c.get("disciplinas").copied().unwrap_or(0.0) > 0.0);
     }
 
+    /// Formulário de defesa em inglês (modelo da UFV), com nomes fictícios.
+    fn formulario_defesa(membro: &str, aluno: &str) -> String {
+        format!(
+            "UNIVERSIDADE FEDERAL DE VIÇOSA
+Research and Graduate Studies Office
+Thesis Defense Form
+             Student: {aluno} Enrollment number: 95300
+Program: Fitotecnia Level: Doutorado
+             Title
+From High-Throughput Phenotyping of Heat Stress Tolerance to Simulation-Based Program Design in Wheat Breeding
+             Approved Failed Date of defense: 04/12/2026
+Members of the examination board Title Signature
+             Carlos Pereira (Presidente) Doutorado
+Ana Souza Doutorado
+{membro} Doutorado
+             Thesis Appraisal Confidential Non-confidential"
+        )
+    }
+
+    #[test]
+    fn reconhece_defesa_e_papel_do_pesquisador() {
+        let t = formulario_defesa("Maria Lima", "João Alves");
+        assert!(is_defesa(&t));
+        assert_eq!(detect_papel(&t).map(|p| p.0), Some("banca_doutorado"));
+        // membro → banca; presidente → orientação; aluno → formação; ausente → nada
+        assert_eq!(papel_na_defesa(&t, "Maria Lima", ""), Some("bancas"));
+        assert_eq!(
+            papel_na_defesa(&t, "Carlos Pereira", ""),
+            Some("orientacoes")
+        );
+        assert_eq!(papel_na_defesa(&t, "João Alves", ""), Some("formacao"));
+        assert_eq!(papel_na_defesa(&t, "Pedro Rocha", ""), None);
+        // certificado de evento não é defesa
+        assert!(!is_defesa(
+            "Certificamos que Maria Lima participou do Congresso Brasileiro de Genética"
+        ));
+        // nível declarado vence a titulação dos membros
+        let m = t
+            .replace("Level: Doutorado", "Level: Mestrado")
+            .replace("Thesis Defense", "Dissertation Defense");
+        assert_eq!(detect_papel(&m).map(|p| p.0), Some("banca_mestrado"));
+        // declaração da UFSC: o primeiro da lista preside e orienta
+        let ufsc = "Declaramos que Maria Lima, Ana Souza e Carlos Pereira, sob a presidência e orientação#do(a) primeiro(a), participaram da banca avaliadora de Trabalho de Conclusão do Curso de Graduação em Agronomia, referente à defesa do trabalho X.";
+        assert_eq!(papel_na_defesa(ufsc, "Maria Lima", ""), Some("orientacoes"));
+        assert_eq!(papel_na_defesa(ufsc, "Ana Souza", ""), Some("bancas"));
+        // em português
+        let pt = "ATA DE DEFESA DE DISSERTAÇÃO. Reuniu-se a banca examinadora composta pelos professores Maria Lima e Ana Souza.";
+        assert!(is_defesa(pt));
+        assert_eq!(papel_na_defesa(pt, "Maria Lima", ""), Some("bancas"));
+    }
+
+    #[test]
+    fn priorizar_eleva_e_reescala() {
+        let s = |c: &str, p: f64| Suggestion {
+            category: c.into(),
+            tipo: String::new(),
+            prob: p,
+        };
+        let mut v = vec![
+            s("eventos", 0.47),
+            s("producoes", 0.30),
+            s("bancas", 0.11),
+            s("formacao", 0.12),
+        ];
+        priorizar(&mut v, &[("bancas", 0.85)]);
+        assert_eq!(v[0].category, "bancas");
+        assert!((v[0].prob - 0.85).abs() < 1e-9);
+        let soma: f64 = v.iter().map(|x| x.prob).sum();
+        assert!((soma - 1.0).abs() < 1e-9);
+        assert!(v[1].category == "eventos" && v[1].prob < 0.1);
+        // categoria ausente entra na lista
+        let mut w = vec![s("eventos", 1.0)];
+        priorizar(&mut w, &[("bancas", 0.6)]);
+        assert_eq!((w[0].category.as_str(), w.len()), ("bancas", 2));
+        // orientação com banca como segunda opção
+        let mut z = vec![s("eventos", 0.6), s("producoes", 0.4)];
+        priorizar(&mut z, &[("orientacoes", 0.65), ("bancas", 0.25)]);
+        let cats: Vec<&str> = z.iter().map(|x| x.category.as_str()).collect();
+        assert_eq!(&cats[..2], &["orientacoes", "bancas"]);
+        assert!((z.iter().map(|x| x.prob).sum::<f64>() - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn match_records_ignora_nome_e_titulo_curto() {
+        let conn = crate::db::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO producoes (id, ano, tipo, titulo) VALUES
+               (1, 2024, 'Artigos completos', 'High-throughput phenotyping'),
+               (2, 2014, 'Entrevistas', 'Programa Estrada Aberta com Maria Lima'),
+               (3, 2025, 'Artigos completos', 'Simulation-based program design in wheat breeding for heat stress');",
+        )
+        .unwrap();
+        let t = formulario_defesa("Maria Lima", "João Alves");
+        let cats = ["producoes".to_string()];
+        let m = match_records(&conn, &t, &cats, Some(("Maria Lima", "LIMA, M.")));
+        let ids: Vec<i64> = m.iter().map(|r| r.id).collect();
+        // o nome da pessoa e "programa" não contam: o registro 2 sai
+        assert!(!ids.contains(&2), "{:?}", m);
+        // título curto (3 palavras) em sequência: aparece, mas sem 100%
+        let r1 = m
+            .iter()
+            .find(|r| r.id == 1)
+            .expect("título curto em sequência");
+        assert!(r1.score < 0.7, "{}", r1.score);
+        // título longo com as palavras no documento continua batendo forte
+        assert!(m.iter().any(|r| r.id == 3 && r.score > 0.9), "{:?}", m);
+        // título curto fora de sequência não bate
+        let m2 = match_records(&conn, "Phenotyping methods. A high wall. Throughput of the pipeline. Outras palavras quaisquer.", &cats, None);
+        assert!(!m2.iter().any(|r| r.id == 1), "{:?}", m2);
+    }
+
     #[test]
     fn match_records_uses_doi_first() {
         let conn = crate::db::open_in_memory().unwrap();
@@ -1660,7 +2586,7 @@ mod tests {
         )
         .unwrap();
         let text = "Journal of Tests. https://doi.org/10.1000/xyz Abstract: nada a ver com o título cadastrado.";
-        let m = match_records(&conn, text, &["eventos".to_string()]);
+        let m = match_records(&conn, text, &["eventos".to_string()], None);
         assert_eq!(m.len(), 1);
         assert_eq!((m[0].id, m[0].score), (1, 1.0));
     }

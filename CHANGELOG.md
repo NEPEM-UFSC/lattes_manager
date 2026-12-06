@@ -13,6 +13,19 @@
 - Nova aba **📚 Processos** na Banca avaliadora: todos os processos com barema (e código), período, data da sessão, inscritos, ausentes, revisados, data de criação e situação (sem candidatos / em avaliação / pronto para a ata), com busca e as ações Abrir, Editar, Duplicar (sem os candidatos) e Excluir.
 - Correção: o barema importado de um .json na inscrição era salvo sem identificador (todos no mesmo lugar, substituindo o anterior).
 
+### Classificação automática de comprovantes
+- Reconhece atas, formulários e declarações de defesa também em inglês ("Thesis Defense Form", "examination board", "committee"). O seu papel no documento decide a categoria, com prioridade sobre o que o app aprendeu:
+  - **membro** → Bancas;
+  - **presidente ou orientador** → Orientações, com Bancas como segunda opção. Isso inclui as declarações da UFSC "sob a presidência e orientação do(a) primeiro(a)";
+  - **aluno** → Formação.
+- O tipo da banca usa primeiro o nível declarado ("Level/Nível: Doutorado"), porque os membros costumam ter "Doutorado" como titulação mesmo em bancas de mestrado. Também reconhece "thesis", "dissertation" e "qualifying exam".
+- "Parece ser o comprovante de um registro já cadastrado" ficou mais criterioso:
+  - o seu nome e palavras como "programa", "projeto" e "universidade" não contam mais;
+  - títulos curtos (até 4 palavras) só batem se aparecerem inteiros e em sequência, e sem chegar a 100%;
+  - a busca fica nas categorias plausíveis.
+- Bancas e defesas: o **candidato** e o **título** do trabalho agora são preenchidos a partir de declarações, atas, atestados e formulários. Isso vale para títulos entre aspas, em CAIXA ALTA (com nomes científicos), em texto corrido ou abaixo do rótulo "Título". Nos comprovantes de banca com texto, o candidato passou a sair certo em 60 de 67 (antes, 10) e o título em 58 de 67 (antes, 5).
+- Banca de defesa de doutorado não é mais sugerida como "Qualificação de doutorado". A qualificação ganhou nível próprio (de mestrado ou de doutorado), e "Qualificação ao Mestrado" vale mais que a lista "bancas de Mestrado, Doutorado…". Atas de TCC ("sessão pública de apresentação do TCC") são reconhecidas como banca, mesmo quando citam a coorientação de outro membro. O tipo certo passou de 25 para 65 dos 67 comprovantes.
+
 ### Preview de comprovantes
 - O 👁️ Preview comprovantes agora permite escolher o **layout** do PDF entre os 6 designs do gerador (Moderno, Clean, Acadêmico, Executivo, Editorial e Ofício). A escolha fica na janela de abertura e também na barra do visualizador, onde trocar o layout remonta o PDF na hora. O último layout usado fica guardado.
 
