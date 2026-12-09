@@ -350,7 +350,10 @@ mod tests {
         outra.categoria = "outra".into();
         assert!(validar(&outra).is_err());
         outra.categoria_outra = "  Extensionista   rural ".into();
-        assert_eq!(validar(&outra).unwrap().categoria_outra, "Extensionista rural");
+        assert_eq!(
+            validar(&outra).unwrap().categoria_outra,
+            "Extensionista rural"
+        );
         // categoria_outra só fica quando a categoria é "outra"
         let mut prof = c("Maria", "m@ufsc.br");
         prof.categoria_outra = "sobra".into();

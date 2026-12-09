@@ -474,9 +474,9 @@ export class XmlImportModal {
         </header>
         <div class="modal-body" style="padding:18px 22px">
           ${error ? `<p style="color:var(--danger,#dc2626);margin:0 0 14px;background:rgba(220,38,38,0.1);padding:8px 12px;border-radius:6px">⚠️ Falha ao ler XML: ${escapeHtml(String(error))}</p>` : ""}
-          <p style="margin:0 0 14px;color:var(--text-secondary);font-size:13.5px">Escolha o arquivo XML do Currículo Lattes para importar comprovantes e dados de identificação:</p>
+          <p style="margin:0 0 14px;color:var(--text-secondary);font-size:13.5px">Escolha o XML do Currículo Lattes, ou o .zip baixado da Plataforma Lattes (com o XML dentro), para importar comprovantes e dados de identificação:</p>
           <div style="display:flex;flex-direction:column;gap:10px">
-            <button type="button" class="btn btn-primary" data-x="browse" style="justify-content:center;padding:10px 16px">📂 Selecionar arquivo XML do computador...</button>
+            <button type="button" class="btn btn-primary" data-x="browse" style="justify-content:center;padding:10px 16px">📂 Selecionar arquivo XML ou .zip do computador...</button>
             <button type="button" class="btn btn-secondary" data-x="default" style="justify-content:center;padding:10px 16px">💾 Usar XML da pasta raiz (lattes_xml.xml ou ID 16 dígitos)</button>
           </div>
         </div>

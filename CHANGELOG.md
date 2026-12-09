@@ -12,6 +12,9 @@
 - Busca no topo da tela de Ferramentas: filtra por nome, descrição e seção enquanto você digita (sem diferenciar acentos, várias palavras), realça os termos encontrados e mostra quantas ferramentas correspondem; Enter abre a primeira e Esc limpa.
 - Banca avaliadora › Detalhar currículo: cada artigo mostra o DOI abaixo da revista (artigo / revista / DOI), clicável para abrir o artigo.
 
+### XML do Lattes
+- A importação aceita também o **.zip** baixado da Plataforma Lattes, sem precisar descompactar: o app lê o XML que está dentro. Vale também nas outras telas que leem o XML (comparação de versões, conferência banco × XML, perfil e bibliometria).
+
 ### Concursos e bancas
 - **Código da inscrição**: o pacote de inscrição sai selado (hash SHA-256 de cada arquivo: banco, comprovantes, PDF do currículo e alocação no barema). Ao gerar, o candidato recebe o código (ex.: `A1B2-C3D4-E5F6`, com botão Copiar) para informar no formulário de inscrição; o último código fica guardado na tela.
 - Banca: ao importar, cada pacote é conferido com o selo. A aba Candidatos mostra ✅ íntegro / ⚠️ alterado (com os arquivos mexidos) / sem código (pacote de versão anterior). Há um campo para o **código informado na inscrição**, que acusa quando o pacote recebido não é o gerado. A ata ganha o quadro “Conferência dos pacotes de inscrição” e a lista de conferência avisa sobre pacotes com problema.

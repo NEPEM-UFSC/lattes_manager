@@ -77,7 +77,7 @@ pub fn import_lattes_xml_impl(
 pub fn select_xml_file() -> Result<Option<String>, String> {
     Ok(rfd::FileDialog::new()
         .set_title("Selecionar XML do Currículo Lattes")
-        .add_filter("XML Lattes (*.xml)", &["xml"])
+        .add_filter("Currículo Lattes (*.xml, *.zip)", &["xml", "zip"])
         .add_filter("Todos os Arquivos (*.*)", &["*"])
         .pick_file()
         .map(|p| p.to_string_lossy().to_string()))

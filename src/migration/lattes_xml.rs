@@ -1544,10 +1544,57 @@ fn parse_dadosgerais_elem(
     res
 }
 
-/// Faz o parse do XML Lattes e retorna todos os itens encontrados (sem marcar duplicatas).
-pub fn parse_lattes_xml(path: &Path) -> Result<Vec<XmlProduction>, String> {
+/// Bytes do XML do Lattes: o próprio .xml ou o .zip que a Plataforma Lattes exporta
+/// (com o `curriculo.xml` dentro). O .zip é reconhecido pelo conteúdo, não só pela extensão.
+pub fn read_xml_bytes(path: &Path) -> Result<Vec<u8>, String> {
     let bytes =
         std::fs::read(path).map_err(|e| format!("Falha ao ler '{}': {}", path.display(), e))?;
+    if !bytes.starts_with(&[b'P', b'K', 3, 4]) {
+        return Ok(bytes);
+    }
+    xml_from_zip(&bytes).map_err(|e| format!("'{}': {}", path.display(), e))
+}
+
+/// O XML de dentro de um .zip: o `curriculo.xml` ou, sem ele, o maior .xml do pacote.
+fn xml_from_zip(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    // um currículo Lattes tem poucos MB; o limite evita descompactar um arquivo malicioso
+    const MAX: u64 = 200 * 1024 * 1024;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))
+        .map_err(|e| format!("arquivo .zip inválido ({e})"))?;
+    let mut escolhido: Option<(usize, bool, u64)> = None;
+    for i in 0..zip.len() {
+        let Ok(f) = zip.by_index(i) else { continue };
+        let Ok(nome) = f.name() else { continue };
+        let nome = nome.replace('\\', "/").to_lowercase();
+        if f.is_dir() || !nome.ends_with(".xml") || nome.starts_with("__macosx/") {
+            continue;
+        }
+        let curriculo = nome.rsplit('/').next() == Some("curriculo.xml");
+        let melhor = escolhido.is_none_or(|(_, c, t)| (curriculo, f.size()) > (c, t));
+        if melhor {
+            escolhido = Some((i, curriculo, f.size()));
+        }
+    }
+    let (i, _, tamanho) = escolhido.ok_or("o .zip não contém nenhum arquivo .xml")?;
+    if tamanho > MAX {
+        return Err("o XML dentro do .zip é grande demais".into());
+    }
+    let mut out = Vec::with_capacity(tamanho as usize);
+    zip.by_index(i)
+        .map_err(|e| e.to_string())?
+        .take(MAX + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| format!("falha ao descompactar o XML ({e})"))?;
+    if out.len() as u64 > MAX {
+        return Err("o XML dentro do .zip é grande demais".into());
+    }
+    Ok(out)
+}
+
+/// Faz o parse do XML Lattes e retorna todos os itens encontrados (sem marcar duplicatas).
+pub fn parse_lattes_xml(path: &Path) -> Result<Vec<XmlProduction>, String> {
+    let bytes = read_xml_bytes(path)?;
     let text = decode_bytes(&bytes);
     if !text.contains("CURRICULO-VITAE") {
         return Err(
@@ -1843,8 +1890,7 @@ struct VinculoCandidate {
 
 /// Lê nome, ID, ORCID, vínculos, data de atualização e resumo do CV do XML Lattes.
 pub fn parse_profile(path: &Path) -> Result<LattesProfile, String> {
-    let bytes =
-        std::fs::read(path).map_err(|e| format!("Falha ao ler '{}': {}", path.display(), e))?;
+    let bytes = read_xml_bytes(path)?;
     let text = decode_bytes(&bytes);
     let mut reader = Reader::from_str(&text);
     let mut p = LattesProfile::default();
@@ -2334,6 +2380,42 @@ pub fn import_items(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn le_xml_de_dentro_do_zip() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("lattes_zip_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let xml = br#"<?xml version="1.0" encoding="ISO-8859-1"?><CURRICULO-VITAE NUMERO-IDENTIFICADOR="0000000000000000"><DADOS-GERAIS NOME-COMPLETO="Fulana de Teste"/></CURRICULO-VITAE>"#;
+        let zip_path = dir.join("0000000000000000.zip");
+        {
+            let mut zw = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+            let o = zip::write::SimpleFileOptions::default();
+            zw.start_file("leia-me.txt", o).unwrap();
+            zw.write_all(b"x").unwrap();
+            zw.start_file("curriculo.xml", o).unwrap();
+            zw.write_all(xml).unwrap();
+            zw.finish().unwrap();
+        }
+        assert_eq!(read_xml_bytes(&zip_path).unwrap(), xml.to_vec());
+        assert_eq!(parse_profile(&zip_path).unwrap().nome, "Fulana de Teste");
+        // .xml comum continua igual
+        let xml_path = dir.join("curriculo.xml");
+        std::fs::write(&xml_path, xml).unwrap();
+        assert_eq!(read_xml_bytes(&xml_path).unwrap(), xml.to_vec());
+        // .zip sem XML dá erro claro
+        let vazio = dir.join("vazio.zip");
+        {
+            let mut zw = zip::ZipWriter::new(std::fs::File::create(&vazio).unwrap());
+            zw.start_file("a.txt", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zw.finish().unwrap();
+        }
+        assert!(read_xml_bytes(&vazio)
+            .unwrap_err()
+            .contains("nenhum arquivo .xml"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     fn write_temp_xml(name: &str, body: &str) -> std::path::PathBuf {
