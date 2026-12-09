@@ -104,7 +104,7 @@ export class AboutView {
 
         <section class="ab-card ab-privacy">
           <b>🔒 Privacidade</b>
-          <p>Os registros e comprovantes ficam apenas no seu computador. A internet só é usada quando você resolve um DOI ou lê metadados de um PDF — e nesses casos apenas o DOI ou o título do trabalho é enviado à Crossref/OpenAlex. Ao abrir, o app consulta o GitHub para saber se há versão nova; isso pode ser desligado acima. O cadastro (nome, e-mail, cidade, versão do app e sistema) é enviado ao servidor do projeto a cada abertura, só para sabermos quem usa o app (em Sobre › Usuários aparecem apenas totais anônimos); nada do currículo nem dos comprovantes sai do computador.</p>
+          <p>Os registros e comprovantes ficam apenas no seu computador. A internet só é usada quando você resolve um DOI ou lê metadados de um PDF — e nesses casos apenas o DOI ou o título do trabalho é enviado à Crossref/OpenAlex. Ao abrir, o app consulta o GitHub para saber se há versão nova; isso pode ser desligado acima. O cadastro (nome, e-mail, categoria, instituição, cidade, versão do app e sistema) é enviado ao servidor do projeto a cada abertura, só para sabermos quem usa o app (em Sobre › Usuários aparecem apenas totais anônimos); nada do currículo nem dos comprovantes sai do computador.</p>
         </section>
 
         </div>

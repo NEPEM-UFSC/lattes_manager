@@ -638,7 +638,9 @@ export class RecordModal {
     const folder = this.currentResolvedFolder();
     const added = [];
 
-    for (const p of list) {
+    for (const item of list) {
+      // caminho (arrastar) ou {path, name, size} (seletor de arquivos)
+      const p = typeof item === "string" ? item : item?.path;
       if (!p) continue;
       const fileName = p.split(/[\\/]/).pop() || "documento.pdf";
       // Evita duplicar se o arquivo de origem ou nome já foi adicionado

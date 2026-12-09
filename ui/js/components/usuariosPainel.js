@@ -15,6 +15,18 @@ const UF_NOMES = {
   RS: "Rio Grande do Sul", RO: "Rondônia", RR: "Roraima", SC: "Santa Catarina", SP: "São Paulo", SE: "Sergipe", TO: "Tocantins",
 };
 const SISTEMAS = { windows: "Windows", macos: "macOS", linux: "Linux" };
+const CATEGORIAS = {
+  graduacao: "Graduação",
+  mestrado: "Mestrado",
+  doutorado: "Doutorado",
+  posdoc: "Pós-doutorado",
+  professor_superior: "Prof. ensino superior",
+  professor_basica: "Prof. educação básica/técnica",
+  pesquisador: "Pesquisador(a)",
+  tecnico: "Técnico(a)/servidor(a)",
+  outra: "Outra",
+  "?": "Não informada",
+};
 const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 /** Escalas contínuas do mapa, por tema: "mais usuários" sempre se destaca mais do fundo.
  *  Claro: YlGnBu (amarelo-esverdeado claro → azul-escuro). Escuro: viridis (roxo → amarelo). */
@@ -284,6 +296,14 @@ function html(r, g) {
       <div class="ab-card"><div class="rb-label">Versão do app</div>${barras(s.por_versao || [], { rotulo: (x) => `v${x.versao}` })}</div>
       <div class="ab-card"><div class="rb-label">Sistema</div>${barras(s.por_sistema || [], { rotulo: (x) => SISTEMAS[String(x.sistema).toLowerCase()] || x.sistema })}</div>
     </section>
+    ${
+      s.por_categoria
+        ? `<section class="us-grid us-grid-2">
+      <div class="ab-card"><div class="rb-label">Categoria</div>${barras(s.por_categoria, { rotulo: (x) => CATEGORIAS[x.categoria] || x.categoria })}</div>
+      <div class="ab-card"><div class="rb-label">Instituições (3 ou mais usuários)</div>${barras(s.por_instituicao || [], { rotulo: (x) => x.sigla || x.instituicao })}</div>
+    </section>`
+        : ""
+    }
     <div class="us-tip" role="tooltip" hidden></div>`;
 }
 

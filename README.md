@@ -12,7 +12,7 @@ Aplicativo de desktop para organizar o Currículo Lattes e os comprovantes de ca
 - Classifica documentos novos (PDF ou imagem, com OCR) na categoria certa.
 - Gera um relatório único em PDF com os comprovantes, além de indicadores e exportação para Excel.
 - Faz backup completo (banco e comprovantes) e restauração.
-- Cadastro simples de usuário (nome, e-mail e cidade), para o projeto saber quem usa o app.
+- Cadastro simples de usuário (nome, e-mail, categoria, instituição e cidade), para o projeto saber quem usa o app.
 - Avisa quando há versão nova e se atualiza sozinho (Windows, macOS e Linux AppImage).
 
 ## Download
@@ -73,7 +73,7 @@ Toda mudança passa pelos testes do CI, com auditoria de dependências e CodeQL,
 
 Os dados do currículo e os comprovantes ficam no computador do usuário e nunca são enviados. O programa só se conecta a outros sistemas nestes casos:
 
-- **Cadastro de usuário:** na primeira abertura, o usuário informa nome, e-mail, país, estado e cidade, numa tela que explica o envio. Esses dados, com a versão do app, o sistema operacional e um identificador aleatório da instalação, são enviados a cada abertura ao servidor do projeto (Supabase, mantido pelo NEPEM/UFSC), apenas para saber quem usa o app, onde e em qual versão. Não são compartilhados com terceiros. O usuário pode corrigi-los em Sobre › Meu cadastro e pedir a exclusão ao desenvolvedor.
+- **Cadastro de usuário:** na primeira abertura, o usuário informa nome, e-mail, categoria (estudante, professor, pós-doc etc.), instituição (escolhida numa lista de instituições de ensino e pesquisa do Brasil, gerada do Censo da Educação Superior/INEP e do ROR por `scripts/gerar_instituicoes.py`), país, estado e cidade, numa tela que explica o envio. Esses dados, com a versão do app, o sistema operacional e um identificador aleatório da instalação, são enviados a cada abertura ao servidor do projeto (Supabase, mantido pelo NEPEM/UFSC), apenas para saber quem usa o app, onde e em qual versão. Não são compartilhados com terceiros. O usuário pode corrigi-los em Sobre › Meu cadastro e pedir a exclusão ao desenvolvedor.
 - **Verificação de atualizações:** ao abrir, no máximo duas vezes por dia, o app consulta a página pública de versões do GitHub (`api.github.com`). Nenhum dado do usuário vai nessa consulta. Ela pode ser desligada em Sobre › "Verificar ao abrir o app".
 - **Funções de busca, quando o usuário as usa:** consultar um DOI, o ORCID ou o OpenAlex, ou baixar o PDF de acesso aberto de um artigo.
 

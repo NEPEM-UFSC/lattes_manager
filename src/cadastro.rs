@@ -1,5 +1,6 @@
-//! Cadastro de usuários (obrigatório): nome, e-mail e localização, enviados ao Supabase com a
-//! versão do app e o sistema, para saber quem usa o Lattes Manager e em qual versão.
+//! Cadastro de usuários (obrigatório): nome, e-mail, categoria (estudante, professor...),
+//! instituição e localização, enviados ao Supabase com a versão do app e o sistema, para saber
+//! quem usa o Lattes Manager e em qual versão.
 //!
 //! O cadastro fica no config.json do computador (fora da pasta de dados e dos backups), com um
 //! identificador aleatório da instalação. A cada abertura o app reenvia o cadastro
@@ -29,6 +30,39 @@ pub struct Cadastro {
     pub lat: Option<f64>,
     #[serde(default)]
     pub lon: Option<f64>,
+    /// Categoria: um dos códigos de CATEGORIAS ("outra" usa categoria_outra).
+    #[serde(default)]
+    pub categoria: String,
+    #[serde(default)]
+    pub categoria_outra: String,
+    /// Instituição: nome como aparece na lista (ui/data/instituicoes.json) ou digitado.
+    #[serde(default)]
+    pub instituicao: String,
+    #[serde(default)]
+    pub instituicao_sigla: String,
+    /// Identificador na lista ("ror:..." ou "emec:..."); vazio = digitada pelo usuário.
+    #[serde(default)]
+    pub instituicao_id: String,
+}
+
+/// Categorias aceitas (o rótulo exibido fica na tela de cadastro).
+pub const CATEGORIAS: &[&str] = &[
+    "graduacao",
+    "mestrado",
+    "doutorado",
+    "posdoc",
+    "professor_superior",
+    "professor_basica",
+    "pesquisador",
+    "tecnico",
+    "outra",
+];
+
+impl Cadastro {
+    /// Cadastros feitos antes dos campos de categoria e instituição (a tela pede para completar).
+    pub fn incompleto(&self) -> bool {
+        self.categoria.trim().is_empty() || self.instituicao.trim().is_empty()
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -39,6 +73,8 @@ pub struct CadastroInfo {
     pub enviado: bool,
     /// o envio está configurado neste build (URL e chave do Supabase)
     pub servidor: bool,
+    /// há cadastro, mas sem categoria ou instituição (feito numa versão anterior)
+    pub incompleto: bool,
 }
 
 fn email_valido(e: &str) -> bool {
@@ -62,6 +98,12 @@ pub fn validar(c: &Cadastro) -> Result<Cadastro, String> {
     c.pais = c.pais.trim().to_string();
     c.estado = c.estado.trim().to_string();
     c.cidade = c.cidade.trim().to_string();
+    let limpa = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    c.categoria = c.categoria.trim().to_lowercase();
+    c.categoria_outra = limpa(&c.categoria_outra);
+    c.instituicao = limpa(&c.instituicao);
+    c.instituicao_sigla = c.instituicao_sigla.trim().to_string();
+    c.instituicao_id = c.instituicao_id.trim().to_string();
     if c.nome.chars().count() < 2 || c.nome.len() > 200 {
         return Err("Informe seu nome.".into());
     }
@@ -74,7 +116,34 @@ pub fn validar(c: &Cadastro) -> Result<Cadastro, String> {
     if c.cidade.is_empty() {
         return Err("Informe a cidade.".into());
     }
-    if c.pais.len() > 100 || c.estado.len() > 100 || c.cidade.len() > 150 {
+    if !CATEGORIAS.contains(&c.categoria.as_str()) {
+        return Err("Escolha a sua categoria.".into());
+    }
+    if c.categoria == "outra" {
+        if c.categoria_outra.chars().count() < 2 {
+            return Err("Descreva a sua categoria.".into());
+        }
+    } else {
+        c.categoria_outra.clear();
+    }
+    if c.instituicao.chars().count() < 2 {
+        return Err("Informe a sua instituição.".into());
+    }
+    if c.instituicao_id.is_empty() {
+        c.instituicao_sigla.clear();
+    } else if !(c.instituicao_id.starts_with("ror:") || c.instituicao_id.starts_with("emec:"))
+        || c.instituicao_id.len() > 40
+    {
+        c.instituicao_id.clear();
+        c.instituicao_sigla.clear();
+    }
+    if c.pais.len() > 100
+        || c.estado.len() > 100
+        || c.cidade.len() > 150
+        || c.categoria_outra.len() > 100
+        || c.instituicao.len() > 250
+        || c.instituicao_sigla.len() > 40
+    {
         return Err("Algum campo está longo demais.".into());
     }
     c.lat = c.lat.filter(|v| (-90.0..=90.0).contains(v));
@@ -103,6 +172,7 @@ pub fn info() -> CadastroInfo {
     let cfg = crate::config::load();
     CadastroInfo {
         id_instalacao: id,
+        incompleto: cfg.cadastro.as_ref().is_some_and(|c| c.incompleto()),
         cadastro: cfg.cadastro,
         enviado: cfg.cadastro_enviado.unwrap_or(false),
         servidor: !SUPABASE_URL.is_empty() && !SUPABASE_ANON_KEY.is_empty(),
@@ -153,6 +223,11 @@ fn enviar_dados(id: &str, c: &Cadastro, versao: &str) -> Result<(), String> {
         "p_cidade": c.cidade,
         "p_lat": c.lat,
         "p_lon": c.lon,
+        "p_categoria": c.categoria,
+        "p_categoria_outra": c.categoria_outra,
+        "p_instituicao": c.instituicao,
+        "p_instituicao_sigla": c.instituicao_sigla,
+        "p_instituicao_id": c.instituicao_id,
         "p_versao": versao,
         "p_sistema": sistema(),
     });
@@ -225,6 +300,11 @@ mod tests {
             cidade: "Florianópolis".into(),
             lat: Some(-27.59),
             lon: Some(-48.54),
+            categoria: "professor_superior".into(),
+            categoria_outra: String::new(),
+            instituicao: "Universidade Federal de Santa Catarina".into(),
+            instituicao_sigla: "UFSC".into(),
+            instituicao_id: "ror:041akq887".into(),
         }
     }
 
@@ -256,5 +336,42 @@ mod tests {
         let mut fora = c("Maria", "m@ufsc.br");
         fora.lat = Some(123.0);
         assert_eq!(validar(&fora).unwrap().lat, None);
+    }
+
+    #[test]
+    fn valida_categoria_e_instituicao() {
+        let mut sem_cat = c("Maria", "m@ufsc.br");
+        sem_cat.categoria = String::new();
+        assert!(validar(&sem_cat).is_err());
+        let mut cat_errada = c("Maria", "m@ufsc.br");
+        cat_errada.categoria = "astronauta".into();
+        assert!(validar(&cat_errada).is_err());
+        let mut outra = c("Maria", "m@ufsc.br");
+        outra.categoria = "outra".into();
+        assert!(validar(&outra).is_err());
+        outra.categoria_outra = "  Extensionista   rural ".into();
+        assert_eq!(validar(&outra).unwrap().categoria_outra, "Extensionista rural");
+        // categoria_outra só fica quando a categoria é "outra"
+        let mut prof = c("Maria", "m@ufsc.br");
+        prof.categoria_outra = "sobra".into();
+        assert_eq!(validar(&prof).unwrap().categoria_outra, "");
+        let mut sem_inst = c("Maria", "m@ufsc.br");
+        sem_inst.instituicao = " ".into();
+        assert!(validar(&sem_inst).is_err());
+        // instituição digitada (fora da lista): sem id e sem sigla
+        let mut digitada = c("Maria", "m@ufsc.br");
+        digitada.instituicao_id = String::new();
+        let v = validar(&digitada).unwrap();
+        assert_eq!(v.instituicao_sigla, "");
+        let mut id_ruim = c("Maria", "m@ufsc.br");
+        id_ruim.instituicao_id = "http://x".into();
+        assert_eq!(validar(&id_ruim).unwrap().instituicao_id, "");
+        // cadastros antigos (sem os campos novos) continuam a ser lidos e ficam "incompletos"
+        let antigo: Cadastro = serde_json::from_str(
+            r#"{"nome":"Maria","email":"m@ufsc.br","pais":"Brasil","estado":"SC","cidade":"Florianópolis"}"#,
+        )
+        .unwrap();
+        assert!(antigo.incompleto());
+        assert!(!c("Maria", "m@ufsc.br").incompleto());
     }
 }

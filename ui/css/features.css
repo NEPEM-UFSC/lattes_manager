@@ -6363,6 +6363,14 @@ body.sidebar-collapsed .sidebar .nav-list {
 .cad-dialog .req { color: #ef4444; }
 .cad-dialog [hidden] { display: none !important; }
 .cad-privacy { margin: 0; padding: 10px 12px; border-radius: var(--radius-md, 10px); background: var(--app-bg); border: 1px solid var(--border-light); font-size: 12px; line-height: 1.5; color: var(--text-muted); }
+.cad-cat-outra { margin-top: 6px; }
+.cad-inst-wrap { position: relative; }
+.cad-inst-lista { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 5; margin: 0; padding: 4px; list-style: none; max-height: 260px; overflow-y: auto; background: var(--surface-bg); border: 1px solid var(--border-light); border-radius: var(--radius-md, 10px); box-shadow: 0 10px 28px rgba(15, 23, 42, .18); }
+.cad-inst-lista li { display: flex; flex-direction: column; gap: 1px; padding: 7px 10px; border-radius: 7px; cursor: pointer; }
+.cad-inst-lista li:hover, .cad-inst-lista li.ativa { background: var(--primary-light); }
+.cad-inst-nome { font-size: 13px; color: var(--text-primary); }
+.cad-inst-meta { font-size: 11.5px; color: var(--text-muted); }
+.cad-inst-fora { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12.5px; color: var(--text-secondary); cursor: pointer; }
 .cad-error { padding: 8px 12px; border-radius: var(--radius-md, 10px); background: color-mix(in srgb, #ef4444 12%, transparent); color: #ef4444; font-size: 13px; font-weight: 600; }
 
 /* ---------- Dados sensíveis (modo privacidade) ---------- */
@@ -6949,6 +6957,7 @@ body.bc-dragging,
 .us-painel .kpi-value small { font-size: 0.5em; font-weight: 600; color: var(--text-muted); letter-spacing: 0; margin-left: 2px; }
 .us-grid { display: grid; gap: 12px; }
 .us-grid-3 { grid-template-columns: 1fr 1fr 1fr; }
+.us-grid-2 { grid-template-columns: 1fr 1fr; }
 .us-principal { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.85fr) minmax(0, 1.2fr); gap: 12px; align-items: stretch; }
 .us-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .us-col > .ab-card { flex: 1; display: flex; flex-direction: column; }
@@ -7003,6 +7012,6 @@ body.bc-dragging,
   .us-col > .ab-card { flex: 1 1 0; min-width: 0; }
 }
 @media (max-width: 900px) {
-  .us-principal, .us-grid-3 { grid-template-columns: 1fr; }
+  .us-principal, .us-grid-3, .us-grid-2 { grid-template-columns: 1fr; }
   .us-col { flex-direction: column; }
 }

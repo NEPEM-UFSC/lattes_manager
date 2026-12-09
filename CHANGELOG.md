@@ -2,6 +2,12 @@
 
 ## Não publicado
 
+### Cadastro de usuário
+- Novos campos **Categoria** (graduação, mestrado, doutorado, pós-doc, professor do ensino superior ou da educação básica/técnica, pesquisador, técnico/servidor ou outra, com descrição) e **Instituição**. A instituição é escolhida numa lista de 4.364 instituições de ensino e pesquisa do Brasil (Censo da Educação Superior 2023/INEP + ROR), com busca por nome, sigla ou outros nomes (ex.: “Embrapa Clima Temperado”), priorizando o estado escolhido; quem não acha a sua pode digitar o nome. Fora do Brasil, vale o nome digitado.
+- Quem já tinha cadastro vê a tela uma vez, ao abrir, para completar os dois campos.
+- Sobre › Usuários mostra os totais por categoria e as instituições com 3 ou mais usuários.
+- A lista é gerada por `scripts/gerar_instituicoes.py`. **Antes de publicar**, rode o `supabase/schema.sql` atualizado no Supabase (versões antigas do app continuam funcionando com ele).
+
 ### Ferramentas
 - Busca no topo da tela de Ferramentas: filtra por nome, descrição e seção enquanto você digita (sem diferenciar acentos, várias palavras), realça os termos encontrados e mostra quantas ferramentas correspondem; Enter abre a primeira e Esc limpa.
 - Banca avaliadora › Detalhar currículo: cada artigo mostra o DOI abaixo da revista (artigo / revista / DOI), clicável para abrir o artigo.
@@ -48,6 +54,7 @@
 - Registro sem arquivo, mas com link (campo URL, ou DOI/endereço no identificador), conta como **com comprovante** em todo o app: coluna Comprovante da tabela (selo “🔗 Link”, que abre no navegador), filtro Com/Sem comprovante, cobertura de comprovantes na tela inicial e na barra lateral, gráficos, Painel de pendências, baremas com “só itens com comprovante”, banca avaliadora e PDF de comprovantes (o item aparece com o selo “link”, clicável, em vez de “sem comprovante”).
 
 ### Correções
+- Editar registro › "+ Selecionar Arquivos…" falhava com "p.split is not a function". Arrastar o arquivo para a área sempre funcionou.
 - Exportar currículo para inscrição (e os demais PDFs de comprovantes) falhava com “Maximum call stack size exceeded”.
 
 ### Formatar currículo (RTF do Lattes) — nova ferramenta

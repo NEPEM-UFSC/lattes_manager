@@ -16,7 +16,7 @@ pub struct AppConfig {
     /// Identificador aleatório desta instalação (cadastro de usuários).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id_instalacao: Option<String>,
-    /// Cadastro do usuário (nome, e-mail e localização), enviado ao servidor a cada abertura.
+    /// Cadastro do usuário (nome, e-mail, categoria, instituição e localização), enviado ao servidor a cada abertura.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cadastro: Option<crate::cadastro::Cadastro>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

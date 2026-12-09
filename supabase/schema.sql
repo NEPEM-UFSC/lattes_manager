@@ -25,6 +25,14 @@ create table if not exists public.usuarios (
   aberturas     integer not null default 1
 );
 
+-- Categoria e instituição (incluídas no cadastro depois da 1.7.1). "add column if not exists" mantém as linhas
+-- antigas, que ficam com estes campos vazios até o usuário completar o cadastro.
+alter table public.usuarios add column if not exists categoria         text;
+alter table public.usuarios add column if not exists categoria_outra   text;
+alter table public.usuarios add column if not exists instituicao       text;
+alter table public.usuarios add column if not exists instituicao_sigla text;
+alter table public.usuarios add column if not exists instituicao_id    text;
+
 create index if not exists usuarios_email_idx on public.usuarios (lower(email));
 create index if not exists usuarios_ultimo_uso_idx on public.usuarios (ultimo_uso desc);
 
@@ -44,6 +52,12 @@ revoke all on table public.uso_diario from anon, authenticated;
 
 -- Grava o cadastro na primeira vez e, nas seguintes, atualiza os dados, a versão do app,
 -- o último uso e o número de aberturas.
+--
+-- Versões do app até a 1.7.1 chamam sem os parâmetros de categoria e instituição: eles têm
+-- valor padrão (null), e então os valores já gravados são mantidos. A versão antiga da função
+-- (só com os 10 parâmetros) é removida, senão o Postgres ficaria com duas e a chamada seria ambígua.
+drop function if exists public.registrar_uso(uuid, text, text, text, text, text, double precision, double precision, text, text);
+
 create or replace function public.registrar_uso(
   p_id      uuid,
   p_nome    text,
@@ -54,7 +68,12 @@ create or replace function public.registrar_uso(
   p_lat     double precision,
   p_lon     double precision,
   p_versao  text,
-  p_sistema text
+  p_sistema text,
+  p_categoria         text default null,
+  p_categoria_outra   text default null,
+  p_instituicao       text default null,
+  p_instituicao_sigla text default null,
+  p_instituicao_id    text default null
 ) returns void
 language plpgsql
 security definer
@@ -74,17 +93,28 @@ begin
   end if;
   if length(coalesce(p_pais, '')) > 100 or length(coalesce(p_estado, '')) > 100
      or length(coalesce(p_cidade, '')) > 150 or length(coalesce(p_versao, '')) > 30
-     or length(coalesce(p_sistema, '')) > 60 then
+     or length(coalesce(p_sistema, '')) > 60 or length(coalesce(p_categoria, '')) > 40
+     or length(coalesce(p_categoria_outra, '')) > 100 or length(coalesce(p_instituicao, '')) > 250
+     or length(coalesce(p_instituicao_sigla, '')) > 40 or length(coalesce(p_instituicao_id, '')) > 40 then
     raise exception 'campo longo demais';
+  end if;
+  p_categoria := nullif(lower(btrim(p_categoria)), '');
+  if p_categoria is not null and p_categoria not in
+     ('graduacao', 'mestrado', 'doutorado', 'posdoc', 'professor_superior', 'professor_basica',
+      'pesquisador', 'tecnico', 'outra') then
+    raise exception 'categoria inválida';
   end if;
   if p_lat is not null and (p_lat < -90 or p_lat > 90) then p_lat := null; end if;
   if p_lon is not null and (p_lon < -180 or p_lon > 180) then p_lon := null; end if;
 
   insert into public.usuarios as u
-    (id_instalacao, nome, email, pais, estado, cidade, lat, lon, versao_app, sistema)
+    (id_instalacao, nome, email, pais, estado, cidade, lat, lon, versao_app, sistema,
+     categoria, categoria_outra, instituicao, instituicao_sigla, instituicao_id)
   values
     (p_id, p_nome, p_email, nullif(btrim(p_pais), ''), nullif(btrim(p_estado), ''),
-     nullif(btrim(p_cidade), ''), p_lat, p_lon, p_versao, p_sistema)
+     nullif(btrim(p_cidade), ''), p_lat, p_lon, p_versao, p_sistema,
+     p_categoria, nullif(btrim(p_categoria_outra), ''), nullif(btrim(p_instituicao), ''),
+     nullif(btrim(p_instituicao_sigla), ''), nullif(btrim(p_instituicao_id), ''))
   on conflict (id_instalacao) do update set
     nome       = excluded.nome,
     email      = excluded.email,
@@ -95,6 +125,12 @@ begin
     lon        = excluded.lon,
     versao_app = excluded.versao_app,
     sistema    = excluded.sistema,
+    -- chamada sem categoria/instituição (app antigo): mantém o que já estava gravado
+    categoria         = case when p_categoria is null then u.categoria else excluded.categoria end,
+    categoria_outra   = case when p_categoria is null then u.categoria_outra else excluded.categoria_outra end,
+    instituicao       = case when p_instituicao is null then u.instituicao else excluded.instituicao end,
+    instituicao_sigla = case when p_instituicao is null then u.instituicao_sigla else excluded.instituicao_sigla end,
+    instituicao_id    = case when p_instituicao is null then u.instituicao_id else excluded.instituicao_id end,
     ultimo_uso = now(),
     aberturas  = u.aberturas + 1;
 
@@ -105,12 +141,13 @@ begin
 end;
 $$;
 
-revoke all on function public.registrar_uso(uuid, text, text, text, text, text, double precision, double precision, text, text) from public;
-grant execute on function public.registrar_uso(uuid, text, text, text, text, text, double precision, double precision, text, text) to anon;
+revoke all on function public.registrar_uso(uuid, text, text, text, text, text, double precision, double precision, text, text, text, text, text, text, text) from public;
+grant execute on function public.registrar_uso(uuid, text, text, text, text, text, double precision, double precision, text, text, text, text, text, text, text) to anon;
 
 -- Estatísticas públicas para o painel Sobre › Usuários do app. Devolve só números agregados:
 -- nenhum nome, e-mail, cidade ou coordenada sai daqui. Estados e países com menos de 3 usuários
 -- vêm com n = null (o app mostra "1–2"), para que ninguém seja identificado pela localização.
+-- Instituições (por_instituicao) só aparecem com 3 ou mais usuários, e só as 15 maiores.
 -- Cidades (por_cidade, com a coordenada do município no IBGE) só aparecem com 2 ou mais usuários.
 create or replace function public.estatisticas_publicas()
 returns json
@@ -152,6 +189,14 @@ as $$
                              having count(*) >= 2) t),
     'por_versao',   (select coalesce(json_agg(json_build_object('versao', versao_app, 'n', n) order by n desc), '[]')
                        from (select coalesce(versao_app, '?') as versao_app, count(*) as n from u group by 1) t),
+    'por_categoria', (select coalesce(json_agg(json_build_object('categoria', categoria, 'n', n) order by n desc), '[]')
+                       from (select coalesce(categoria, '?') as categoria, count(*) as n from u group by 1) t),
+    'por_instituicao', (select coalesce(json_agg(json_build_object('instituicao', nome, 'sigla', sigla, 'n', n) order by n desc), '[]')
+                       from (select min(instituicao) as nome, min(instituicao_sigla) as sigla, count(*) as n
+                             from u where instituicao is not null
+                             group by coalesce(instituicao_id, lower(instituicao))
+                             having count(*) >= 3
+                             order by 3 desc limit 15) t),
     'por_sistema',  (select coalesce(json_agg(json_build_object('sistema', s, 'n', n) order by n desc), '[]')
                        from (select coalesce(split_part(sistema, ' ', 1), '?') as s, count(*) as n from u group by 1) t),
     'novos_por_mes', (select coalesce(json_agg(json_build_object('mes', mes, 'n', n) order by mes), '[]')
@@ -172,3 +217,5 @@ grant execute on function public.estatisticas_publicas() to anon;
 --   select estado, count(*) from usuarios where pais = 'Brasil' group by 1 order by 2 desc;
 --   select count(*) from usuarios where ultimo_uso > now() - interval '30 days';  -- ativos no mês
 --   select nome, email, cidade, estado, versao_app, ultimo_uso from usuarios order by ultimo_uso desc;
+--   select categoria, count(*) from usuarios group by 1 order by 2 desc;               -- por categoria
+--   select instituicao, count(*) from usuarios group by 1 order by 2 desc;             -- por instituição
