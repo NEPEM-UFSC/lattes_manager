@@ -225,6 +225,25 @@ fn nome_comprovante(conn: &Connection, category: &str, rec: &Value) -> Option<St
     crate::files::naming::record_base_name(category, rec)
 }
 
+/// O que o formulário informou sobre um anexo novo (`novos_anexos`: `[{path, description, nome}]`):
+/// o rótulo e o nome-base a manter, quando o usuário pediu para não renomear aquele arquivo.
+fn info_anexo_novo(data: &Value, origem: &Path) -> (Option<String>, Option<String>) {
+    let item = data
+        .get("novos_anexos")
+        .and_then(Value::as_array)
+        .and_then(|l| {
+            l.iter()
+                .find(|a| a["path"].as_str().map(|p| Path::new(p.trim())) == Some(origem))
+        });
+    let texto = |chave: &str| {
+        item.and_then(|a| a[chave].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    };
+    (texto("description"), texto("nome"))
+}
+
 pub fn create_record_impl(
     db: &Mutex<Connection>,
     root_dir: &Path,
@@ -283,7 +302,10 @@ pub fn create_record_impl(
         };
 
         for (idx, src_path) in files_to_attach.iter().enumerate() {
-            let item_base = if files_to_attach.len() > 1 {
+            let (description, nome) = info_anexo_novo(data, src_path);
+            let item_base = if nome.is_some() {
+                nome
+            } else if files_to_attach.len() > 1 {
                 base.as_ref().map(|b| format!("{}_{}", b, idx + 1))
             } else {
                 base.clone()
@@ -306,7 +328,7 @@ pub fn create_record_impl(
                 file: attachment.filename,
                 path: attachment.relative_path,
                 folder: Some(folder_str.clone()),
-                description: None,
+                description,
                 ord: Some(idx as i64),
             });
         }
@@ -446,7 +468,10 @@ pub fn update_record_impl(
         };
 
         for (idx, src_path) in files_to_attach.iter().enumerate() {
-            let item_base = if files_to_attach.len() > 1 {
+            let (description, nome) = info_anexo_novo(data, src_path);
+            let item_base = if nome.is_some() {
+                nome
+            } else if files_to_attach.len() > 1 {
                 base.as_ref().map(|b| format!("{}_{}", b, idx + 1))
             } else {
                 base.clone()
@@ -469,7 +494,7 @@ pub fn update_record_impl(
                 file: attachment.filename,
                 path: attachment.relative_path,
                 folder: Some(folder_str.clone()),
-                description: None,
+                description,
                 ord: Some(idx as i64),
             });
         }

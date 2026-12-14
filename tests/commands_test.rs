@@ -676,3 +676,56 @@ fn test_doi_in_pdf_survives_bad_files() {
     assert_eq!(lattes_app::tools::doi_in_pdf(&[]), None);
     assert_eq!(lattes_app::tools::doi_in_pdf(b"%PDF-1.7\n truncado"), None);
 }
+
+#[test]
+fn anexo_novo_guarda_rotulo_e_nome_escolhido() {
+    let db = setup_test_db();
+    let root = TempDir::new("rotulo");
+    let tmp = TempDir::new("rotulo_origem");
+    std::fs::create_dir_all(tmp.path()).unwrap();
+    let arquivo = |n: &str| {
+        let p = tmp.path().join(n);
+        std::fs::write(&p, b"%PDF-1.4").unwrap();
+        p.to_string_lossy().to_string()
+    };
+    let (a, b) = (arquivo("x_pag_1_7.pdf"), arquivo("outro.pdf"));
+    let r = commands::create_record_impl(
+        &db,
+        root.path(),
+        "eventos",
+        &json!({ "ano": 2024, "tipo": "Congresso", "descricao": "Evento X", "folder": "8_eventos\\congresso\\",
+            "novos_anexos": [
+                { "path": a, "description": "2023-1", "nome": "001_Meu artigo" },
+                { "path": b, "description": " ", "nome": null },
+            ] }),
+        None,
+        Some(&[a.clone(), b.clone()]),
+    )
+    .unwrap();
+    assert_eq!(r.attachments[0].file, "001_Meu artigo.pdf");
+    assert_eq!(r.attachments[0].description.as_deref(), Some("2023-1"));
+    assert!(
+        r.attachments[1].file.contains("evento"),
+        "renomeado pela regra"
+    );
+    assert_eq!(r.attachments[1].description, None);
+
+    // trocar o anexo salvo por um extrato com o mesmo nome não toca no original
+    let antigo = root.path().join(r.attachments[0].path.replace('\\', "/"));
+    std::fs::write(&antigo, b"original").unwrap();
+    let r = commands::update_record_impl(
+        &db,
+        root.path(),
+        "eventos",
+        r.id,
+        &json!({ "attachments": [],
+            "novos_anexos": [{ "path": a, "description": "2023-1", "nome": "001_Meu artigo" }] }),
+        None,
+        Some(std::slice::from_ref(&a)),
+    )
+    .unwrap();
+    assert_eq!(r.attachments.len(), 1);
+    assert_eq!(r.attachments[0].file, "003_Meu artigo.pdf");
+    assert_eq!(r.attachments[0].description.as_deref(), Some("2023-1"));
+    assert_eq!(std::fs::read(&antigo).unwrap(), b"original");
+}

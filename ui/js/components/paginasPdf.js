@@ -22,9 +22,10 @@ export function lerPaginas(texto, total) {
 
 /**
  * Abre o seletor de páginas dentro de `box`. `path` é o caminho absoluto do PDF.
- * `onUsar({ path, paginas })` recebe o PDF novo, gravado numa pasta temporária.
+ * `onUsar({ path, paginas, manterNome })` recebe o PDF novo, gravado numa pasta temporária,
+ * e `manterNome`: true se o arquivo deve continuar com o nome do original.
  */
-export async function escolherPaginas(box, path, { onUsar, onCancelar }) {
+export async function escolherPaginas(box, path, { onUsar, onCancelar, manterNome = false }) {
   box.innerHTML = `<div class="pgx"><span class="pgx-info">Abrindo o PDF…</span></div>`;
   let pdf = null;
   const fechar = () => {
@@ -58,6 +59,7 @@ export async function escolherPaginas(box, path, { onUsar, onCancelar }) {
       </div>
       <div class="pgx-minis"></div>
       <span class="pgx-erro" role="alert"></span>
+      <label class="pgx-nome" title="Desmarcado, o comprovante recebe um nome novo, conforme Configurações › Pasta de dados. Se o original estiver na mesma pasta, só o número inicial (001_) muda."><input type="checkbox" class="pgx-manter" ${manterNome ? "checked" : ""} /> Manter o nome do arquivo original</label>
       <div class="pgx-linha">
         <span class="pgx-info">O arquivo original não é alterado.</span>
         <button type="button" class="btn btn-secondary btn-sm" data-pgx="cancelar">Cancelar</button>
@@ -131,8 +133,9 @@ export async function escolherPaginas(box, path, { onUsar, onCancelar }) {
     usar.textContent = "Gerando…";
     try {
       const novo = await api.extrairPaginasPdf(path, paginas);
+      const manter = box.querySelector(".pgx-manter").checked;
       fechar();
-      onUsar({ path: novo, paginas });
+      onUsar({ path: novo, paginas, manterNome: manter });
     } catch (e) {
       await atualizar();
       erro.innerHTML = escapeHtml(String(e));

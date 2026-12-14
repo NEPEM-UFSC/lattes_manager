@@ -644,15 +644,18 @@ export class RecordModal {
     try {
       const origem = att.inteiro || att.sourcePath || (await api.resolveFilePath(att.path));
       await escolherPaginas(box, origem, {
-        onUsar: ({ path, paginas }) => {
+        manterNome: !!att.manterNome,
+        onUsar: ({ path, paginas, manterNome }) => {
           const i = this.attachments.indexOf(att);
           if (i < 0) return; // removido ou formulário fechado nesse meio-tempo
           this.attachments[i] = {
             ...att,
             id: null,
-            file: path.split(/[\\/]/).pop(),
+            file: (manterNome ? origem : path).split(/[\\/]/).pop(),
             path,
             sourcePath: path,
+            // nome-base a manter ao salvar; sem ele vale a regra das Configurações
+            manterNome: manterNome ? origem.split(/[\\/]/).pop().replace(/\.pdf$/i, "") : null,
             isNew: true,
             isLinked: false,
             inteiro: origem, // cortar de novo parte do PDF completo
@@ -1084,6 +1087,9 @@ export class RecordModal {
       }));
 
     data.attachments = serializedAttachments;
+    data.novos_anexos = this.attachments
+      .filter((a) => a.isNew && a.sourcePath)
+      .map((a) => ({ path: a.sourcePath, description: a.description || null, nome: a.manterNome || null }));
     if (this.attachments.length > 0) {
       data.file = this.attachments[0].file;
       data.path = this.attachments[0].path;

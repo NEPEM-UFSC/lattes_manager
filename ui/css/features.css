@@ -7100,6 +7100,7 @@ body.bc-dragging,
 .pgx-linha label { display: flex; align-items: center; gap: 8px; }
 .pgx-linha .pgx-in { width: 130px; height: 30px; }
 .pgx-linha .pgx-info { flex: 1; }
+.pgx-nome { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .pgx-info { color: var(--text-secondary); }
 .pgx-erro { color: var(--danger, #ef4444); }
 .pgx-erro:empty { display: none; }
