@@ -501,7 +501,7 @@ export class Previewer {
     try {
       await api.revealInExplorer(c.path || c.absPath);
     } catch (err) {
-      showToast(`Erro ao localizar no Explorer: ${err}`, "error");
+      showToast(`Não foi possível mostrar o arquivo na pasta: ${err}`, "error");
     }
   }
 }

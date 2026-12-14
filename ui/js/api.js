@@ -762,7 +762,8 @@ export const api = {
   selectXmlFile: () => invokeCommand("select_xml_file"),
   previewLattesXml: (xmlPath = null) =>
     invokeCommand("preview_lattes_xml", { xmlPath: xmlPath || null }),
-  importLattesXml: (items) => invokeCommand("import_lattes_xml", { items }),
+  // `conferidos`: itens já confrontados com o banco (Checagem Cruzada); entram mesmo se parecidos
+  importLattesXml: (items, conferidos = false) => invokeCommand("import_lattes_xml", { items, conferidos }),
   updateSubfolderMapping: (id, description, folder) =>
     invokeCommand("update_subfolder_mapping", { id: Number(id), description, folder }),
   deleteSubfolderMapping: (id) => invokeCommand("delete_subfolder_mapping", { id: Number(id) }),

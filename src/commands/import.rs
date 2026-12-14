@@ -139,7 +139,7 @@ pub async fn extrair_autores(
 
 /// Auxiliar para abrir URL no navegador padrão com fallback robusto no Windows.
 fn open_in_browser(url: &str) -> Result<(), String> {
-    if let Err(e) = opener::open(url) {
+    if let Err(e) = crate::files::shell::abrir(url.as_ref()) {
         #[cfg(windows)]
         {
             let res = std::process::Command::new("cmd")

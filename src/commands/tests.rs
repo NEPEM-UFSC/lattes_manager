@@ -512,3 +512,67 @@ fn batch_unlink_attachments_keeps_files() {
     assert!(batch_unlink_attachments_impl(&db, "inexistente", &[a]).is_err());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn comprovante_mantem_o_nome_original_se_configurado() {
+    let db = Mutex::new(crate::db::open_in_memory().unwrap());
+    let root = tempfile::tempdir().unwrap();
+    let origem = root.path().join("Certificado Simposio Final.pdf");
+    std::fs::write(&origem, b"%PDF-1.4").unwrap();
+    let dados = json!({
+        "ano": 2024, "tipo": "Participação em eventos", "descricao": "Simpósio Sul",
+        "folder": "9_eventos\\participacao_eventos\\"
+    });
+    let novo = || {
+        let src = origem.to_string_lossy().to_string();
+        create_record_impl(&db, root.path(), "eventos", &dados, Some(&src), None)
+            .unwrap()
+            .file
+            .unwrap()
+    };
+    let nome = novo();
+    assert!(
+        nome.starts_with("001_") && !nome.contains("Certificado"),
+        "{nome}"
+    );
+    db.lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO app_metadata (key, value) VALUES ('settings.manter_nome_original', 'true')",
+            [],
+        )
+        .unwrap();
+    assert_eq!(novo(), "002_Certificado Simposio Final.pdf");
+}
+
+#[test]
+fn nivel_da_formacao_segue_a_subcategoria() {
+    let db = Mutex::new(crate::db::open_in_memory().unwrap());
+    let conn = db.lock().unwrap();
+    let novo = |d: Value| queries::insert_record(&conn, "formacao", &d, None, None).unwrap();
+    let a = novo(json!({ "tipo": "Mestrado", "descricao": "Agronomia" }));
+    assert_eq!(a.nivel.as_deref(), Some("Mestrado"));
+    let muda = |id: i64, d: Value| {
+        queries::update_record(&conn, "formacao", id, &d, None, None)
+            .unwrap()
+            .nivel
+    };
+    assert_eq!(
+        muda(a.id, json!({ "tipo": "Doutorado" })).as_deref(),
+        Some("Doutorado")
+    );
+    // sem grau na subcategoria, vale o que foi informado
+    assert_eq!(
+        muda(
+            a.id,
+            json!({ "tipo": "Curso de curta duração", "nivel": null })
+        ),
+        None
+    );
+    let b = novo(json!({ "tipo": "Formação Acadêmica", "nivel": "Graduação", "descricao": "X" }));
+    assert_eq!(b.nivel.as_deref(), Some("Graduação"));
+    assert_eq!(
+        muda(b.id, json!({ "descricao": "Y" })).as_deref(),
+        Some("Graduação")
+    );
+}

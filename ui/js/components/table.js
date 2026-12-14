@@ -503,7 +503,7 @@ export class TableView {
         ? fetchBtn
         : hasFile
           ? `<button type="button" class="ibtn ibtn-primary" data-action="preview" data-id="${rec.id}" title="Visualizar comprovante">👁</button>
-             <button type="button" class="ibtn" data-action="reveal" data-id="${rec.id}" title="Mostrar na pasta (Explorer)">📂</button>`
+             <button type="button" class="ibtn" data-action="reveal" data-id="${rec.id}" title="Mostrar na pasta">📂</button>`
           : `<button type="button" class="ibtn" data-action="link-proof" data-id="${rec.id}" title="Vincular a um comprovante existente (sem duplicar arquivo)">🔗</button>`;
       const doiBtn = anyDoi && doi
         ? `<button type="button" class="ibtn" data-action="opendoi" data-id="${rec.id}" title="Abrir ${escapeHtml(doi)} em doi.org">🌐</button>`

@@ -2710,31 +2710,37 @@ export class ToolsView {
       const chosen = [...st.selectedXmlIndices]
         .map((i) => res.items[i]?.xml_item)
         .filter(Boolean);
-      if (!chosen.length) return;
+      if (!chosen.length || st.importing) return;
       st.importing = true;
       updateImportBtn();
       try {
-        const n = await api.importLattesXml(chosen);
+        const n = await api.importLattesXml(chosen, true);
+        st.importing = false; // antes de refazer a checagem, que redesenha o botão
         showToast(`${n} registro(s) importado(s) do XML para o banco!`, "success");
         if (this.onChanged) await this.onChanged();
         await runCheck(st.xmlPath);
       } catch (e) {
-        showToast(`Erro ao importar: ${e}`, "error");
-      } finally {
         st.importing = false;
+        updateImportBtn();
+        showToast(`Erro ao importar: ${e}`, "error");
       }
     });
 
     this.el.querySelectorAll("[data-xc-import-one]").forEach((b) =>
       b.addEventListener("click", async () => {
         const item = res.items[Number(b.dataset.xcImportOne)]?.xml_item;
-        if (!item) return;
+        if (!item || st.importing) return;
+        st.importing = true;
+        b.disabled = true;
         try {
-          await api.importLattesXml([item]);
+          await api.importLattesXml([item], true);
+          st.importing = false;
           showToast("Registro importado para o banco!", "success");
           if (this.onChanged) await this.onChanged();
           await runCheck(st.xmlPath);
         } catch (e) {
+          st.importing = false;
+          b.disabled = false;
           showToast(`Erro ao importar: ${e}`, "error");
         }
       })
@@ -3226,7 +3232,7 @@ export class ToolsView {
                   <td>${statusBadge(f)}</td>
                   <td style="text-align:right; white-space:nowrap;">
                     ${!f.is_mapped && !f.is_parent_of_mapped ? `<button type="button" class="btn btn-secondary btn-sm" data-quick-link-empty="${i}" title="Vincular esta pasta como subpasta de uma categoria">🔗 Vincular</button>` : ""}
-                    <button type="button" class="ibtn" data-open-rel="${escapeHtml(f.rel_path)}" title="Abrir pasta no Explorer">📂</button>
+                    <button type="button" class="ibtn" data-open-rel="${escapeHtml(f.rel_path)}" title="Abrir pasta">📂</button>
                     <button type="button" class="ibtn" data-del-empty-one="${escapeHtml(f.rel_path)}" title="Remover pasta do disco">🗑️</button>
                   </td>
                 </tr>
@@ -3266,7 +3272,7 @@ export class ToolsView {
                 <td style="text-align:right; white-space:nowrap;">
                   <button type="button" class="btn btn-primary btn-sm" data-bind-unmapped="${i}" title="Cadastrar em Subpastas">🔗 Vincular</button>
                   ${f.unlinked_files_count ? `<button type="button" class="ibtn" data-import-unmapped="${i}" title="Importar ${f.unlinked_files_count} arquivo(s) em lote">📥</button>` : ""}
-                  <button type="button" class="ibtn" data-open-rel="${escapeHtml(f.rel_path)}" title="Abrir no Explorer">📂</button>
+                  <button type="button" class="ibtn" data-open-rel="${escapeHtml(f.rel_path)}" title="Abrir pasta">📂</button>
                   <button type="button" class="ibtn" data-del-unmapped="${i}" title="${f.linked_files_count ? "Contém arquivos vinculados a registros (protegida)" : "Excluir pasta"}">🗑️</button>
                 </td>
               </tr>

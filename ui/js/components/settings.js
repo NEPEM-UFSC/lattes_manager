@@ -317,7 +317,8 @@ export class SettingsView {
       panel.innerHTML = `<div class="settings-head"><div><h2>Pasta de dados</h2><p>Disponível apenas no aplicativo desktop.</p></div></div>`;
       return;
     }
-    this.dd = { info, pick: null, insp: null, mode: "copy" };
+    const manterNome = await api.getSetting("manter_nome_original").catch(() => false);
+    this.dd = { info, pick: null, insp: null, mode: "copy", manterNome: manterNome === true };
     this.renderDataDir();
   }
 
@@ -373,13 +374,32 @@ export class SettingsView {
         </div>
         <div class="dd-actions">
           <button type="button" class="btn btn-primary" data-dd="pick">📁 Escolher outra pasta…</button>
-          <button type="button" class="btn btn-secondary" data-dd="open">Abrir no Explorer</button>
+          <button type="button" class="btn btn-secondary" data-dd="open">Abrir a pasta</button>
           ${info.from_config ? '<button type="button" class="btn btn-secondary" data-dd="reset">Voltar à detecção automática</button>' : ""}
         </div>
         ${choice}
       </div>
+      <div class="dd-card" style="margin-top:14px;">
+        <div class="rb-label">Nome dos comprovantes</div>
+        <label style="display:flex; gap:10px; align-items:flex-start; cursor:pointer;">
+          <input type="checkbox" data-dd="manter-nome" ${this.dd.manterNome ? "checked" : ""} style="margin-top:3px;" />
+          <span>Manter o nome original do arquivo ao anexar<br>
+          <small class="dd-note">Desmarcado, o app monta o nome com os dados do registro (título, evento, instituição…). Nos dois casos, o arquivo recebe um número no início (ex.: <code>003_</code>). Vale para os próximos anexos; os já guardados não mudam.</small></span>
+        </label>
+      </div>
       <p class="dd-note">Configuração salva em <code>${escapeHtml(info.config_file)}</code>.</p>`;
     const $ = (sel) => panel.querySelector(sel);
+    $('[data-dd="manter-nome"]').addEventListener("change", async (e) => {
+      const v = e.target.checked;
+      try {
+        await api.setSetting("manter_nome_original", v);
+        this.dd.manterNome = v;
+        showToast(v ? "Os próximos comprovantes manterão o nome original." : "O app voltará a montar o nome dos próximos comprovantes.", "success");
+      } catch (err) {
+        e.target.checked = !v;
+        showToast(`Não foi possível salvar: ${err}`, "error");
+      }
+    });
     $('[data-dd="open"]').addEventListener("click", () => api.openFolder("").catch(() => { }));
     $('[data-dd="pick"]').addEventListener("click", async () => {
       const p = await api.pickFolder("Escolher pasta de dados do Lattes Manager");

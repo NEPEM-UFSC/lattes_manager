@@ -277,7 +277,15 @@ export const DEFAULT_EDUCACAO_MAPPINGS = [
 export const DEFAULT_CATEGORY_SUBFOLDERS = {
   dadosgerais: DEFAULT_DADOS_GERAIS_MAPPINGS,
   formacao: [
-    { description: "Formação Acadêmica", folder: "2_formacao\\formacao_academica\\" },
+    // o grau é a própria subcategoria (mesmos nomes e pastas da importação do XML do Lattes)
+    { description: "Graduação", folder: "2_formacao\\graduacao\\" },
+    { description: "Especialização", folder: "2_formacao\\especializacao\\" },
+    { description: "Mestrado", folder: "2_formacao\\mestrado\\" },
+    { description: "Mestrado profissionalizante", folder: "2_formacao\\mestrado\\" },
+    { description: "Doutorado", folder: "2_formacao\\doutorado\\" },
+    { description: "Pós-doutorado", folder: "2_formacao\\pos_doutorado\\" },
+    { description: "Livre-docência", folder: "2_formacao\\livre_docencia\\" },
+    { description: "Curso técnico", folder: "2_formacao\\tecnico\\" },
     { description: "Curso de curta duração", folder: "2_formacao\\formacao_complementar\\" },
     { description: "Extensão universitária", folder: "2_formacao\\formacao_complementar\\" },
     { description: "Mba", folder: "2_formacao\\formacao_complementar\\" },
@@ -489,6 +497,16 @@ export function nivelFormacaoSugestoes(tipo = "") {
   return complementar ? [...NIVEIS_COMPLEMENTARES, ...NIVEIS_ACADEMICOS.filter((n) => !NIVEIS_COMPLEMENTARES.includes(n))] : [...NIVEIS_ACADEMICOS, ...NIVEIS_COMPLEMENTARES.filter((n) => !NIVEIS_ACADEMICOS.includes(n))];
 }
 
+/**
+ * "Formação Acadêmica": subcategoria das versões antigas, que dependia do campo Nível para dizer o
+ * grau. Não é mais oferecida em cadastros novos; os registros que a usam continuam valendo.
+ */
+export function formacaoSemGrau(tipo = "") {
+  return fold(tipo) === "formacao academica";
+}
+
+const GRAUS = new Set(["graduacao", "especializacao", "mestrado", "mestrado profissionalizante", "doutorado", "pos-doutorado", "livre-docencia", "curso tecnico"]);
+
 /** Campos de semestre de início e de fim (atuação, projetos). */
 const SEMESTRE_INICIO_FIELD = {
   name: "semestre",
@@ -545,7 +563,7 @@ export const CATEGORY_SCHEMAS = {
     columns: [
       { key: "id", label: "#", width: "1%", render: (r) => r.id },
       { key: "ano", label: "Período", width: "1%", render: (r) => renderPeriodoFormacao(r) },
-      { key: "tipo", label: "Subcategoria", width: "1%", render: (r) => `${renderTipoBadge(r.tipo)}${r.nivel && r.nivel !== r.tipo ? `<div class="tipo-nivel">${escapeHtml(r.nivel)}</div>` : ""}` },
+      { key: "tipo", label: "Subcategoria", width: "1%", render: (r) => `${renderTipoBadge(r.tipo)}${r.nivel && r.nivel !== r.tipo && !GRAUS.has(fold(r.tipo)) ? `<div class="tipo-nivel">${escapeHtml(r.nivel)}</div>` : ""}` },
       { key: "descricao", label: "Descrição", render: (r) => escapeHtml(r.descricao || "—") },
       { key: "horas", label: "Horas", width: "1%", render: (r) => r.horas != null ? `<span class="badge badge-hours">${r.horas}h</span>` : "—" },
       { key: "file", label: "Comprovante", width: "1%", render: (r) => renderFileBadge(r) },
@@ -553,7 +571,7 @@ export const CATEGORY_SCHEMAS = {
     ],
     fields: [
       { name: "tipo", label: "Subcategoria", type: "tipo_select", required: true, width: "half" },
-      { name: "nivel", label: "Nível", type: "suggest", suggest: nivelFormacaoSugestoes, required: false, placeholder: "Ex: Doutorado", width: "half" },
+      { name: "nivel", label: "Nível", type: "suggest", suggest: nivelFormacaoSugestoes, showFor: formacaoSemGrau, required: false, placeholder: "Ex: Doutorado", width: "half" },
       { name: "ano_inicio", label: "Ano de Início", type: "number", required: false, placeholder: "Ex: 2016", width: "half" },
       { name: "ano", label: "Ano de Conclusão", type: "number", required: false, placeholder: "Vazio = em andamento", width: "half" },
       { name: "descricao", label: "Descrição", type: "text", required: true, placeholder: "Ex: Doutorado em Engenharia de Computação - UFSC", width: "full" },

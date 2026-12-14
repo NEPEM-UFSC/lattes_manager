@@ -3,7 +3,8 @@
 
 use crate::db::{queries, schema};
 use crate::migration::lattes_xml::{
-    normalize_title, parse_lattes_xml, parse_profile, XmlProduction,
+    nivel_formacao, normalize_title, parse_lattes_xml, parse_profile, titulo_vinculo,
+    trabalho_do_evento, XmlProduction,
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -103,7 +104,7 @@ impl GenericItem {
     fn from_xml(x: &XmlProduction) -> Self {
         let raw_cat = schema::normalize_category(&x.category).unwrap_or(x.category.as_str());
         let cat = match raw_cat {
-            "encargos" | "disciplinas" => "atuacao".to_string(),
+            "encargos" | "disciplinas" | "vinculos" => "atuacao".to_string(),
             other => other.to_string(),
         };
         let nt = normalize_title(&x.titulo);
@@ -319,7 +320,12 @@ pub fn compare_lattes_versions(
         let nt = normalize_title(&it_new.titulo);
         let maybe_old = old_by_key
             .get(&it_new.norm_key)
-            .or_else(|| old_by_title_cat.get(&(it_new.category.clone(), nt.clone())));
+            .or_else(|| old_by_title_cat.get(&(it_new.category.clone(), nt.clone())))
+            .or_else(|| {
+                // eventos gravados antes da 1.5.0: só o título do trabalho
+                let t = trabalho_do_evento(&it_new.titulo, it_new.journal.as_deref())?;
+                old_by_title_cat.get(&(it_new.category.clone(), normalize_title(t)))
+            });
 
         let stats = cat_stats
             .entry(it_new.category.clone())
@@ -485,6 +491,13 @@ fn candidate_norm_titles_db(r: &crate::db::models::RecordDto) -> Vec<String> {
             out.push(nt);
         }
     }
+    // vínculo digitado à mão: cargo e instituição ficam em campos separados
+    if let (Some(cargo), Some(inst)) = (
+        r.enquadramento.as_deref().or(r.vinculo.as_deref()),
+        r.instituicao.as_deref(),
+    ) {
+        out.push(normalize_title(&titulo_vinculo(Some(cargo), inst)));
+    }
     out
 }
 
@@ -494,6 +507,7 @@ fn candidate_norm_titles_xml(x: &XmlProduction) -> Vec<String> {
         Some(x.titulo.as_str()),
         x.descricao.as_deref(),
         x.disciplina.as_deref(),
+        trabalho_do_evento(&x.titulo, x.journal.as_deref()),
     ]
     .into_iter()
     .flatten()
@@ -618,6 +632,21 @@ pub fn cross_check_db_vs_xml(
         let mut only_xml_count = 0usize;
 
         for (x_raw, x_gen, x_cands, x_doi, x_tris) in xml_list {
+            // formação: o mesmo curso em outro nível é outro registro
+            let x_nivel = (cat == "formacao")
+                .then(|| nivel_formacao(x_raw.nivel.as_deref(), Some(&x_raw.tipo)))
+                .flatten();
+            let livre: Vec<bool> = db_list
+                .iter()
+                .enumerate()
+                .map(|(i, (r, ..))| {
+                    !matched_db[i]
+                        && (x_nivel.is_none() || {
+                            let n = nivel_formacao(r.nivel.as_deref(), r.tipo.as_deref());
+                            n.is_none() || n == x_nivel
+                        })
+                })
+                .collect();
             let mut best_idx: Option<usize> = None;
 
             // 1. Match por DOI exato
@@ -626,7 +655,7 @@ pub fn cross_check_db_vs_xml(
                     .iter()
                     .enumerate()
                     .find(|(i, (_, _, _, db_doi, _))| {
-                        !matched_db[*i] && db_doi.as_deref() == Some(xd.as_str())
+                        livre[*i] && db_doi.as_deref() == Some(xd.as_str())
                     })
                     .map(|(i, _)| i);
             }
@@ -637,7 +666,7 @@ pub fn cross_check_db_vs_xml(
                     .iter()
                     .enumerate()
                     .find(|(i, (_, db_gen, db_cands, _, _))| {
-                        !matched_db[*i]
+                        livre[*i]
                             && db_gen.ano == x_gen.ano
                             && x_cands.iter().any(|xc| db_cands.contains(xc))
                     })
@@ -650,7 +679,7 @@ pub fn cross_check_db_vs_xml(
                     .iter()
                     .enumerate()
                     .find(|(i, (_, _, db_cands, _, _))| {
-                        !matched_db[*i] && x_cands.iter().any(|xc| db_cands.contains(xc))
+                        livre[*i] && x_cands.iter().any(|xc| db_cands.contains(xc))
                     })
                     .map(|(i, _)| i);
             }
@@ -660,7 +689,7 @@ pub fn cross_check_db_vs_xml(
                 let lx = x_tris.len() as f64;
                 let mut best_score = 0.0f64;
                 for (i, (_, db_gen, _, _, db_tris)) in db_list.iter().enumerate() {
-                    if matched_db[i] || db_tris.is_empty() {
+                    if !livre[i] || db_tris.is_empty() {
                         continue;
                     }
                     if cat == "atuacao" && db_gen.ano != x_gen.ano {

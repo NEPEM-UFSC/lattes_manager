@@ -51,6 +51,19 @@ pub struct XmlProduction {
     /// Formação acadêmica: nível (Graduação, Mestrado, Doutorado...).
     #[serde(default)]
     pub nivel: Option<String>,
+    /// Atuação: dados do vínculo com a instituição (bolsa, emprego, estágio...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vinculo: Option<XmlVinculo>,
+}
+
+/// Vínculo de uma atuação profissional (elemento VINCULOS).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct XmlVinculo {
+    pub tipo: Option<String>,
+    pub enquadramento: Option<String>,
+    pub ano_fim: Option<i64>,
+    pub dedicacao_exclusiva: Option<String>,
+    pub vinculo_empregaticio: Option<String>,
 }
 
 /// Autor de uma produção no XML do Lattes.
@@ -95,6 +108,7 @@ impl XmlProduction {
             papel: None,
             ano_inicio: None,
             nivel: None,
+            vinculo: None,
         }
     }
 }
@@ -763,6 +777,15 @@ fn pick_year(basic: &HashMap<String, String>, detail: &HashMap<String, String>) 
     pick_year_in(basic).or_else(|| pick_year_in(detail))
 }
 
+/// Separador entre as partes de uma descrição ("curso — instituição", "evento — trabalho").
+pub const SEP: &str = " — ";
+
+/// Título do trabalho apresentado num evento do XML ("evento — trabalho"), quando houver.
+/// Antes da 1.5.0 o registro do evento guardava só este título.
+pub fn trabalho_do_evento<'a>(titulo: &'a str, evento: Option<&str>) -> Option<&'a str> {
+    titulo.strip_prefix(evento?)?.strip_prefix(SEP)
+}
+
 fn join_non_empty(a: Option<String>, b: Option<String>) -> Option<String> {
     match (a, b) {
         (Some(x), Some(y)) => {
@@ -830,6 +853,7 @@ fn effective_category(cat: &str) -> &'static str {
         "formacao" | "formação" => "formacao",
         "encargos" => "encargos",
         "disciplinas" => "disciplinas",
+        "vinculos" => "vinculos",
         "projetos" => "projetos",
         "patentes" => "patentes",
         "eventos" => "eventos",
@@ -843,7 +867,7 @@ pub fn category_group(cat: &str) -> &'static str {
     match effective_category(cat) {
         "dadosgerais" => "Dados gerais",
         "formacao" => "Formação",
-        "encargos" | "disciplinas" => "Atuação",
+        "encargos" | "disciplinas" | "vinculos" => "Atuação",
         "projetos" => "Projetos",
         "patentes" => "Patentes",
         "eventos" => "Eventos",
@@ -1107,20 +1131,24 @@ impl Builder {
                 }
                 let evento = first_attr(&self.detail, &["NOME-DO-EVENTO", "NOME-DO-EVENTO-INGLES"])
                     .map(|e| clean_text(&e));
-                let journal = evento
-                    .filter(|e| !e.eq_ignore_ascii_case(&text))
-                    .or_else(|| {
-                        first_attr(
-                            &self.detail,
-                            &[
-                                "INSTITUICAO-PROMOTORA",
-                                "CIDADE-DO-EVENTO",
-                                "CIDADE",
-                                "NOME-INSTITUICAO",
-                            ],
-                        )
-                        .map(|j| clean_text(&j))
-                    });
+                // TITULO é o do trabalho apresentado; o registro leva o nome do evento antes dele
+                let evento = evento.filter(|e| !e.is_empty() && !e.eq_ignore_ascii_case(&text));
+                let text = match &evento {
+                    Some(e) => format!("{e}{SEP}{text}"),
+                    None => text,
+                };
+                let journal = evento.or_else(|| {
+                    first_attr(
+                        &self.detail,
+                        &[
+                            "INSTITUICAO-PROMOTORA",
+                            "CIDADE-DO-EVENTO",
+                            "CIDADE",
+                            "NOME-INSTITUICAO",
+                        ],
+                    )
+                    .map(|j| clean_text(&j))
+                });
                 let mut item =
                     XmlProduction::new("eventos", tipo, folder, ano, text.clone(), self.elem);
                 item.descricao = Some(text);
@@ -1292,6 +1320,91 @@ fn parse_direcao_elem(
     Some(item)
 }
 
+/// Vínculo com a instituição: uma entrada para cada um, mesmo na mesma instituição.
+fn parse_vinculo_elem(
+    attrs: &HashMap<String, String>,
+    ap_inst: Option<&str>,
+) -> Option<XmlProduction> {
+    let inst = ap_inst.map(clean_text).filter(|s| !s.is_empty())?;
+    // LIVRE/OUTRO: o valor foi digitado e está no campo "informado"
+    let valor = |fixo: &str, informado: &str| {
+        first_attr(attrs, &[informado])
+            .map(|v| clean_text(&v))
+            .or_else(|| {
+                let t = match first_attr(attrs, &[fixo])?.as_str() {
+                    "SERVIDOR_PUBLICO_OU_CELETISTA" => "Servidor público ou celetista",
+                    "SERVIDOR_PUBLICO" => "Servidor público",
+                    "CELETISTA" => "Celetista",
+                    "PROFESSOR_VISITANTE" => "Professor visitante",
+                    "PROFESSOR_TITULAR" => "Professor titular",
+                    "COLABORADOR" => "Colaborador",
+                    "BOLSISTA_RECEM_DOUTOR" => "Bolsista recém-doutor",
+                    _ => return None,
+                };
+                Some(t.to_string())
+            })
+    };
+    let sim_nao = |k: &str| match attrs.get(k).map(|s| s.as_str()) {
+        Some("SIM") => Some("Sim".to_string()),
+        Some("NAO") => Some("Não".to_string()),
+        _ => None,
+    };
+    let ano = |k: &str| first_attr(attrs, &[k]).and_then(|s| parse_year_str(&s));
+    let tipo = valor("TIPO-DE-VINCULO", "OUTRO-VINCULO-INFORMADO");
+    let enquadramento = valor(
+        "ENQUADRAMENTO-FUNCIONAL",
+        "OUTRO-ENQUADRAMENTO-FUNCIONAL-INFORMADO",
+    );
+    let titulo = titulo_vinculo(enquadramento.as_deref().or(tipo.as_deref()), &inst);
+
+    let periodo = |mes: &str, ano: &str| {
+        let a = first_attr(attrs, &[ano])?;
+        Some(match first_attr(attrs, &[mes]) {
+            Some(m) => format!("{m}/{a}"),
+            None => a,
+        })
+    };
+    let mut partes = Vec::new();
+    if let Some(i) = periodo("MES-INICIO", "ANO-INICIO") {
+        let f = periodo("MES-FIM", "ANO-FIM").unwrap_or_else(|| "atual".into());
+        partes.push(format!("{i} a {f}"));
+    }
+    // na descrição, e não em `horas`, para não somar o emprego às horas de encargos
+    if let Some(h) = first_attr(attrs, &["CARGA-HORARIA-SEMANAL"]) {
+        partes.push(format!("{h} h semanais"));
+    }
+    if let Some(o) = first_attr(attrs, &["OUTRAS-INFORMACOES"]) {
+        partes.push(clean_text(&o));
+    }
+
+    let mut item = XmlProduction::new(
+        "vinculos",
+        "Atuação profissional",
+        "3_atuacao\\atuacao_profissional\\",
+        ano("ANO-INICIO"),
+        titulo,
+        "VINCULOS",
+    );
+    item.descricao = Some(partes.join(" · ")).filter(|s| !s.is_empty());
+    item.journal = Some(inst);
+    item.vinculo = Some(XmlVinculo {
+        tipo,
+        enquadramento,
+        ano_fim: ano("ANO-FIM"),
+        dedicacao_exclusiva: sim_nao("FLAG-DEDICACAO-EXCLUSIVA"),
+        vinculo_empregaticio: sim_nao("FLAG-VINCULO-EMPREGATICIO"),
+    });
+    Some(item)
+}
+
+/// "Professor Adjunto — UFSC": identifica o vínculo no app e na comparação com o XML.
+pub fn titulo_vinculo(cargo: Option<&str>, instituicao: &str) -> String {
+    match cargo.map(str::trim).filter(|c| !c.is_empty()) {
+        Some(c) => format!("{c}{SEP}{}", instituicao.trim()),
+        None => instituicao.trim().to_string(),
+    }
+}
+
 fn parse_conselho_elem(
     attrs: &HashMap<String, String>,
     ap_inst: Option<&str>,
@@ -1402,6 +1515,16 @@ fn emit_disciplina(ctx: &EnsinoCtx, raw_name: &str) -> Option<XmlProduction> {
     item.horas = extract_hours_hint(&disc);
     item.journal = ctx.instituicao.clone();
     Some(item)
+}
+
+/// "RAZOAVELMENTE" → "Razoavelmente".
+fn nivel_idioma(s: &str) -> String {
+    let s = s.trim().to_lowercase();
+    let mut c = s.chars();
+    match c.next() {
+        Some(p) => p.to_uppercase().collect::<String>() + c.as_str(),
+        None => "não informado".into(),
+    }
 }
 
 fn parse_dadosgerais_elem(
@@ -1526,7 +1649,13 @@ fn parse_dadosgerais_elem(
                     .get("PROFICIENCIA-DE-ESCRITA")
                     .cloned()
                     .unwrap_or_default();
-                let desc = format!("Leitura: {}, Fala: {}, Escrita: {}", leitura, fala, escrita);
+                let desc = format!(
+                    "{}{SEP}Leitura: {}, Fala: {}, Escrita: {}",
+                    clean_text(d),
+                    nivel_idioma(&leitura),
+                    nivel_idioma(&fala),
+                    nivel_idioma(&escrita)
+                );
                 let mut item = XmlProduction::new(
                     "dadosgerais",
                     "Idiomas",
@@ -1695,6 +1824,9 @@ pub fn parse_lattes_xml(path: &Path) -> Result<Vec<XmlProduction>, String> {
                         "DISCIPLINA" if ensino.is_some() => {
                             disc_buf = Some((a, String::new()));
                         }
+                        "VINCULOS" => {
+                            out.extend(parse_vinculo_elem(&a, ap_inst.as_deref()));
+                        }
                         "DIRECAO-E-ADMINISTRACAO" => {
                             if let Some(it) = parse_direcao_elem(&a, ap_inst.as_deref()) {
                                 out.push(it);
@@ -1759,6 +1891,9 @@ pub fn parse_lattes_xml(path: &Path) -> Result<Vec<XmlProduction>, String> {
                                     }
                                 }
                             }
+                        }
+                        "VINCULOS" => {
+                            out.extend(parse_vinculo_elem(&a, ap_inst.as_deref()));
                         }
                         "DIRECAO-E-ADMINISTRACAO" => {
                             if let Some(it) = parse_direcao_elem(&a, ap_inst.as_deref()) {
@@ -2125,42 +2260,106 @@ fn handle_profile_element(
     false
 }
 
+/// O que separa dois registros de mesmo título. Só conta o que os dois informam: um dado
+/// ausente não impede a comparação pelo título.
+#[derive(Debug, Clone, Default)]
+struct Marca {
+    /// Formação: nível acadêmico ("mestrado") ou "complementar".
+    nivel: Option<String>,
+    /// Formação: ano de início. O de conclusão não entra, para que um curso em andamento não
+    /// seja duplicado quando terminar.
+    inicio: Option<i64>,
+    ano: Option<i64>,
+    ano_fim: Option<i64>,
+    evento: Option<String>,
+}
+
+impl Marca {
+    fn distinta(&self, o: &Marca) -> bool {
+        fn difere<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool {
+            matches!((a, b), (Some(x), Some(y)) if x != y)
+        }
+        difere(&self.nivel, &o.nivel)
+            || difere(&self.inicio, &o.inicio)
+            || difere(&self.ano, &o.ano)
+            || difere(&self.ano_fim, &o.ano_fim)
+            || difere(&self.evento, &o.evento)
+    }
+}
+
+/// Grau acadêmico quando a subcategoria da formação é o próprio grau ("Mestrado").
+pub fn grau_da_subcategoria(tipo: &str) -> Option<&'static str> {
+    let t = normalize_title(tipo);
+    FORMACAO_ACAD_KINDS
+        .iter()
+        .find(|(_, n, _)| normalize_title(n) == t)
+        .map(|(_, n, _)| *n)
+}
+
+/// Nível de uma formação para comparação: o grau acadêmico, "complementar" ou `None` quando o
+/// tipo não diz (ex.: "Formação Acadêmica" sem nível, subcategoria criada pelo usuário).
+pub fn nivel_formacao(nivel: Option<&str>, tipo: Option<&str>) -> Option<String> {
+    if let Some(g) = tipo.and_then(grau_da_subcategoria) {
+        return Some(normalize_title(g));
+    }
+    if let Some(n) = nivel.filter(|n| !n.trim().is_empty()) {
+        // a migração 18 gravou "Mestrado profissional"
+        let n = normalize_title(n);
+        let curto = normalize_title("Mestrado profissional");
+        return Some(if n == curto {
+            normalize_title("Mestrado profissionalizante")
+        } else {
+            n
+        });
+    }
+    let t = normalize_title(tipo?);
+    if FORMACAO_COMP_KINDS
+        .iter()
+        .any(|(_, n, _)| normalize_title(n) == t)
+    {
+        Some("complementar".into())
+    } else {
+        None
+    }
+}
+
 /// Índice de títulos já cadastrados: igualdade exata + similaridade por trigramas
-/// (pega variações como "toward" × "towards").
+/// (pega variações como "toward" × "towards"), entre registros que a `Marca` não distingue.
 #[derive(Default)]
 struct TitleIndex {
-    exact: HashSet<String>,
-    tri: Vec<HashSet<String>>,
+    itens: Vec<(String, HashSet<String>, Marca)>,
 }
 
 impl TitleIndex {
-    fn insert(&mut self, title: &str) {
+    fn insert(&mut self, title: &str, marca: Marca) {
         let key = normalize_title(title);
-        if key.is_empty() {
-            return;
+        if !key.is_empty() {
+            self.itens
+                .push((key, crate::files::linker::trigrams(title), marca));
         }
-        self.exact.insert(key);
-        self.tri.push(crate::files::linker::trigrams(title));
     }
 
     /// true se já existe (exato ou ≥ 0,92 de similaridade); senão registra e devolve false.
-    fn seen_or_insert(&mut self, title: &str) -> bool {
+    fn seen_or_insert(&mut self, title: &str, marca: Marca) -> bool {
         let key = normalize_title(title);
-        if key.is_empty() || self.exact.contains(&key) {
+        if key.is_empty() {
             return true;
         }
         let t = crate::files::linker::trigrams(title);
         let lt = t.len() as f64;
-        let similar = self.tri.iter().any(|o| {
+        let existe = self.itens.iter().any(|(k, o, m)| {
+            if m.distinta(&marca) {
+                return false;
+            }
             let lo = o.len() as f64;
-            lt.min(lo) / lt.max(lo).max(1.0) >= 0.85 && crate::files::linker::dice(&t, o) >= 0.92
+            *k == key
+                || (lt.min(lo) / lt.max(lo).max(1.0) >= 0.85
+                    && crate::files::linker::dice(&t, o) >= 0.92)
         });
-        if similar {
-            return true;
+        if !existe {
+            self.itens.push((key, t, marca));
         }
-        self.exact.insert(key);
-        self.tri.push(t);
-        false
+        existe
     }
 }
 
@@ -2168,30 +2367,71 @@ struct MultiTitleIndex {
     by_cat: HashMap<&'static str, TitleIndex>,
     /// Para disciplinas, compara título normalizado + ano para evitar falso positivo entre anos distintos.
     disciplinas: HashSet<(String, Option<i64>)>,
+    /// Idiomas cadastrados (descrição normalizada).
+    idiomas: Vec<String>,
 }
 
 impl MultiTitleIndex {
     fn from_db(conn: &Connection) -> Result<Self, String> {
         let mut by_cat: HashMap<&'static str, TitleIndex> = HashMap::new();
+        // título, ano, início, nível, tipo
         for &(cat, sql) in &[
-            ("producoes", "SELECT titulo FROM producoes WHERE titulo IS NOT NULL"),
-            ("orientacoes", "SELECT titulo FROM orientacoes WHERE titulo IS NOT NULL"),
-            ("bancas", "SELECT titulo FROM bancas WHERE titulo IS NOT NULL"),
-            ("dadosgerais", "SELECT descricao FROM dadosgerais WHERE descricao IS NOT NULL"),
-            ("formacao", "SELECT descricao FROM formacao WHERE descricao IS NOT NULL"),
-            ("encargos", "SELECT COALESCE(titulo, descricao) FROM atuacao WHERE COALESCE(titulo, descricao) IS NOT NULL"),
-            ("projetos", "SELECT descricao FROM projetos WHERE descricao IS NOT NULL"),
-            ("patentes", "SELECT descricao FROM patentes WHERE descricao IS NOT NULL"),
-            ("eventos", "SELECT descricao FROM eventos WHERE descricao IS NOT NULL"),
+            ("producoes", "SELECT titulo, NULL, NULL, NULL, NULL FROM producoes WHERE titulo IS NOT NULL"),
+            ("orientacoes", "SELECT titulo, NULL, NULL, NULL, NULL FROM orientacoes WHERE titulo IS NOT NULL"),
+            ("bancas", "SELECT titulo, NULL, NULL, NULL, NULL FROM bancas WHERE titulo IS NOT NULL"),
+            ("dadosgerais", "SELECT descricao, NULL, NULL, NULL, NULL FROM dadosgerais WHERE descricao IS NOT NULL"),
+            ("formacao", "SELECT descricao, NULL, ano_inicio, nivel, tipo FROM formacao WHERE descricao IS NOT NULL"),
+            ("encargos", "SELECT COALESCE(titulo, descricao), ano, NULL, NULL, NULL FROM atuacao WHERE COALESCE(titulo, descricao) IS NOT NULL"),
+            ("projetos", "SELECT descricao, NULL, NULL, NULL, NULL FROM projetos WHERE descricao IS NOT NULL"),
+            ("patentes", "SELECT descricao, NULL, NULL, NULL, NULL FROM patentes WHERE descricao IS NOT NULL"),
+            ("eventos", "SELECT descricao, ano, NULL, NULL, NULL FROM eventos WHERE descricao IS NOT NULL"),
         ] {
             let mut idx = TitleIndex::default();
             let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
-            let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
-            for t in rows.flatten() {
-                idx.insert(&t);
+            let rows = stmt
+                .query_map([], |r| {
+                    let (nivel, tipo): (Option<String>, Option<String>) = (r.get(3)?, r.get(4)?);
+                    let marca = Marca {
+                        ano: r.get(1)?,
+                        inicio: r.get(2)?,
+                        nivel: nivel_formacao(nivel.as_deref(), tipo.as_deref()),
+                        ..Default::default()
+                    };
+                    Ok((r.get::<_, String>(0)?, marca))
+                })
+                .map_err(|e| e.to_string())?;
+            for (t, marca) in rows.flatten() {
+                if cat == "eventos" {
+                    if let Some((ev, trabalho)) = t.split_once(SEP) {
+                        let evento = Some(normalize_title(ev));
+                        idx.insert(trabalho, Marca { evento, ..marca.clone() });
+                    }
+                }
+                idx.insert(&t, marca);
             }
             by_cat.insert(cat, idx);
         }
+
+        let mut vinculos = TitleIndex::default();
+        let mut stmt = conn
+            .prepare("SELECT COALESCE(NULLIF(enquadramento, ''), vinculo), instituicao, ano, ano_fim FROM atuacao WHERE instituicao IS NOT NULL AND COALESCE(tipo, '') NOT LIKE 'Encargos%'")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                let cargo: Option<String> = r.get(0)?;
+                let inst: String = r.get(1)?;
+                let marca = Marca {
+                    ano: r.get(2)?,
+                    ano_fim: r.get(3)?,
+                    ..Default::default()
+                };
+                Ok((titulo_vinculo(cargo.as_deref(), &inst), marca))
+            })
+            .map_err(|e| e.to_string())?;
+        for (t, marca) in rows.flatten() {
+            vinculos.insert(&t, marca);
+        }
+        by_cat.insert("vinculos", vinculos);
 
         let mut disciplinas = HashSet::new();
         let mut stmt = conn
@@ -2209,9 +2449,20 @@ impl MultiTitleIndex {
             }
         }
 
+        let mut stmt = conn
+            .prepare("SELECT descricao FROM dadosgerais WHERE tipo = 'Idiomas' AND descricao IS NOT NULL")
+            .map_err(|e| e.to_string())?;
+        let idiomas = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .map(|d| normalize_title(&d))
+            .collect();
+
         Ok(Self {
             by_cat,
             disciplinas,
+            idiomas,
         })
     }
 
@@ -2225,13 +2476,46 @@ impl MultiTitleIndex {
             }
             return !self.disciplinas.insert((key, it.ano));
         }
-        let text = match cat {
+        if it.origem == "IDIOMA" {
+            // pelo nome do idioma: a proficiência pode ter mudado
+            let desc = it.descricao.as_deref().unwrap_or(&it.titulo);
+            let nome = normalize_title(desc.split_once(SEP).map_or(desc, |(n, _)| n));
+            if self.idiomas.iter().any(|d| d.contains(&nome)) {
+                return true;
+            }
+            self.idiomas.push(nome);
+            return false;
+        }
+        let mut text = match cat {
             "dadosgerais" | "formacao" | "encargos" | "projetos" | "patentes" | "eventos" => {
                 it.descricao.as_deref().unwrap_or(&it.titulo)
             }
             _ => it.titulo.as_str(),
         };
-        self.by_cat.entry(cat).or_default().seen_or_insert(text)
+        let mut marca = Marca::default();
+        match cat {
+            "formacao" => {
+                marca.nivel = nivel_formacao(it.nivel.as_deref(), Some(&it.tipo));
+                marca.inicio = it.ano_inicio;
+            }
+            "encargos" => marca.ano = it.ano,
+            "vinculos" => {
+                marca.ano = it.ano;
+                marca.ano_fim = it.vinculo.as_ref().and_then(|v| v.ano_fim);
+            }
+            "eventos" => {
+                marca.ano = it.ano;
+                if let Some(t) = trabalho_do_evento(text, it.journal.as_deref()) {
+                    marca.evento = it.journal.as_deref().map(normalize_title);
+                    text = t;
+                }
+            }
+            _ => {}
+        }
+        self.by_cat
+            .entry(cat)
+            .or_default()
+            .seen_or_insert(text, marca)
     }
 }
 
@@ -2281,12 +2565,32 @@ pub fn autores_json(autores: &[XmlAutor]) -> Option<String> {
     (!autores.is_empty()).then(|| serde_json::to_string(autores).unwrap_or_default())
 }
 
+/// Versões anteriores gravavam o idioma sem o nome ("Leitura: BEM, Fala: BEM, Escrita: BEM").
+/// Se houver um registro assim com a mesma proficiência, completa-o em vez de criar outro.
+fn completar_idioma(conn: &Connection, it: &XmlProduction) -> Result<bool, String> {
+    let Some((desc, (_, antiga))) = it
+        .descricao
+        .as_deref()
+        .and_then(|d| Some((d, d.split_once(SEP)?)))
+    else {
+        return Ok(false);
+    };
+    conn.execute(
+        "UPDATE dadosgerais SET descricao = ?1 WHERE id = (SELECT id FROM dadosgerais WHERE tipo = 'Idiomas' AND lower(descricao) = lower(?2) ORDER BY id LIMIT 1)",
+        params![desc, antiga],
+    )
+    .map(|n| n > 0)
+    .map_err(|e| e.to_string())
+}
+
 /// Insere os itens selecionados nas suas respectivas categorias. Cria mapeamentos de subpasta para tipos novos.
-/// Retorna a quantidade inserida.
+/// Retorna a quantidade inserida. `conferidos`: os itens já foram confrontados um a um com o banco
+/// (Checagem Cruzada) e entram mesmo que se pareçam com outro registro.
 pub fn import_items(
     conn: &mut Connection,
     root_dir: &Path,
     items: &[XmlProduction],
+    conferidos: bool,
 ) -> Result<usize, String> {
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let mut folders = mapping_folders(&tx);
@@ -2296,8 +2600,12 @@ pub fn import_items(
     let mut n = 0;
 
     for it in items {
-        if existing.seen_or_insert(it) {
+        if !conferidos && existing.seen_or_insert(it) {
             continue; // nunca duplica
+        }
+        if it.origem == "IDIOMA" && completar_idioma(&tx, it)? {
+            n += 1;
+            continue;
         }
         let cat = effective_category(&it.category);
         let group = category_group(cat);
@@ -2347,6 +2655,13 @@ pub fn import_items(
                 tx.execute(
                     "INSERT INTO atuacao (ano, tipo, instituicao, titulo, enquadramento, horas, descricao, identifier, file, folder, log, path, url) VALUES (?1, ?2, ?3, ?4, 'Docente', ?5, ?6, ?7, NULL, ?8, ?9, NULL, ?10)",
                     params![it.ano, it.tipo, inst, disc, it.horas, full_desc, it.doi, folder, log, it.url],
+                )
+            }
+            "vinculos" => {
+                let v = it.vinculo.clone().unwrap_or_default();
+                tx.execute(
+                    "INSERT INTO atuacao (ano, ano_fim, tipo, instituicao, titulo, vinculo, enquadramento, dedicacao_exclusiva, vinculo_empregaticio, descricao, folder, log) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                    params![it.ano, v.ano_fim, it.tipo, it.journal, it.titulo, v.tipo, v.enquadramento, v.dedicacao_exclusiva, v.vinculo_empregaticio, it.descricao, folder, log],
                 )
             }
             "projetos" => {
@@ -2638,7 +2953,10 @@ mod tests {
 
         let mut conn = crate::db::open_in_memory().unwrap();
         let tmp = tempfile::tempdir().unwrap();
-        assert_eq!(import_items(&mut conn, tmp.path(), &items).unwrap(), 2);
+        assert_eq!(
+            import_items(&mut conn, tmp.path(), &items, false).unwrap(),
+            2
+        );
         let recs = crate::db::queries::get_records(&conn, "orientacoes", None, None, None).unwrap();
         let b = recs
             .iter()
@@ -2706,7 +3024,7 @@ mod tests {
         let mut conn = crate::db::open_in_memory().unwrap();
         let tmp = tempfile::tempdir().unwrap();
         assert_eq!(
-            import_items(&mut conn, tmp.path(), std::slice::from_ref(art)).unwrap(),
+            import_items(&mut conn, tmp.path(), std::slice::from_ref(art), false).unwrap(),
             1
         );
         let json: String = conn
@@ -2867,7 +3185,7 @@ mod tests {
         let _ = std::fs::create_dir_all(&root_dir);
         let to_import: Vec<XmlProduction> =
             items.iter().filter(|i| !i.duplicate).cloned().collect();
-        let inserted = import_items(&mut conn, &root_dir, &to_import).unwrap();
+        let inserted = import_items(&mut conn, &root_dir, &to_import, false).unwrap();
         assert_eq!(inserted, to_import.len());
 
         // Verificar inserção nas tabelas de produções do XML (encargos e disciplinas vão para atuacao)
@@ -2891,5 +3209,104 @@ mod tests {
         // Re-preview deve marcar tudo como duplicata
         let items2 = preview(&conn, &p).unwrap();
         assert!(items2.iter().all(|i| i.duplicate));
+    }
+
+    /// Issues #22, #23 e #28: nada do XML se perde por ter o mesmo nome de outro registro.
+    #[test]
+    fn mesmos_nomes_nao_se_confundem() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<CURRICULO-VITAE DATA-ATUALIZACAO="14112026">
+  <DADOS-GERAIS>
+    <FORMACAO-ACADEMICA-TITULACAO>
+      <GRADUACAO NOME-CURSO="Agronomia" NOME-INSTITUICAO="Universidade X" ANO-DE-INICIO="2014" ANO-DE-CONCLUSAO="2018"/>
+      <MESTRADO NOME-CURSO="Agronomia" NOME-INSTITUICAO="Universidade X" ANO-DE-INICIO="2018" ANO-DE-CONCLUSAO="ANOFIM"/>
+    </FORMACAO-ACADEMICA-TITULACAO>
+    <ATUACOES-PROFISSIONAIS>
+      <ATUACAO-PROFISSIONAL NOME-INSTITUICAO="Universidade X">
+        <VINCULOS TIPO-DE-VINCULO="LIVRE" OUTRO-VINCULO-INFORMADO="Bolsista" ENQUADRAMENTO-FUNCIONAL="LIVRE" OUTRO-ENQUADRAMENTO-FUNCIONAL-INFORMADO="Bolsista" CARGA-HORARIA-SEMANAL="20" MES-INICIO="03" ANO-INICIO="2015" MES-FIM="12" ANO-FIM="2015" FLAG-VINCULO-EMPREGATICIO="NAO"/>
+        <VINCULOS TIPO-DE-VINCULO="LIVRE" OUTRO-VINCULO-INFORMADO="Bolsista" ENQUADRAMENTO-FUNCIONAL="LIVRE" OUTRO-ENQUADRAMENTO-FUNCIONAL-INFORMADO="Bolsista" CARGA-HORARIA-SEMANAL="20" MES-INICIO="03" ANO-INICIO="2017" MES-FIM="" ANO-FIM="" FLAG-VINCULO-EMPREGATICIO="NAO"/>
+      </ATUACAO-PROFISSIONAL>
+    </ATUACOES-PROFISSIONAIS>
+    <IDIOMAS>
+      <IDIOMA DESCRICAO-DO-IDIOMA="Inglês" PROFICIENCIA-DE-LEITURA="BEM" PROFICIENCIA-DE-FALA="BEM" PROFICIENCIA-DE-ESCRITA="BEM"/>
+      <IDIOMA DESCRICAO-DO-IDIOMA="Espanhol" PROFICIENCIA-DE-LEITURA="BEM" PROFICIENCIA-DE-FALA="BEM" PROFICIENCIA-DE-ESCRITA="BEM"/>
+    </IDIOMAS>
+  </DADOS-GERAIS>
+  <DADOS-COMPLEMENTARES>
+    <PARTICIPACAO-EM-EVENTOS-CONGRESSOS>
+      <PARTICIPACAO-EM-CONGRESSO>
+        <DADOS-BASICOS-DA-PARTICIPACAO-EM-CONGRESSO TITULO="Trabalho antigo" ANO="2016"/>
+        <DETALHAMENTO-DA-PARTICIPACAO-EM-CONGRESSO NOME-DO-EVENTO="Congresso de Milho"/>
+      </PARTICIPACAO-EM-CONGRESSO>
+      <PARTICIPACAO-EM-CONGRESSO>
+        <DADOS-BASICOS-DA-PARTICIPACAO-EM-CONGRESSO TITULO="Outro trabalho" ANO="2016"/>
+        <DETALHAMENTO-DA-PARTICIPACAO-EM-CONGRESSO NOME-DO-EVENTO="Congresso de Milho"/>
+      </PARTICIPACAO-EM-CONGRESSO>
+    </PARTICIPACAO-EM-EVENTOS-CONGRESSOS>
+  </DADOS-COMPLEMENTARES>
+</CURRICULO-VITAE>"#;
+        let p = write_temp_xml("mesmos_nomes.xml", &xml.replace("ANOFIM", ""));
+        let mut conn = crate::db::open_in_memory().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        // gravados por uma versão anterior
+        conn.execute_batch(
+            "INSERT INTO dadosgerais (tipo, descricao) VALUES ('Idiomas', 'Leitura: BEM, Fala: BEM, Escrita: BEM');
+             INSERT INTO eventos (ano, tipo, descricao) VALUES (2016, 'Participação em eventos', 'Trabalho antigo');",
+        )
+        .unwrap();
+
+        let items = preview(&conn, &p).unwrap();
+        let repetidos: Vec<&str> = items
+            .iter()
+            .filter(|i| i.duplicate)
+            .map(|i| i.titulo.as_str())
+            .collect();
+        assert_eq!(repetidos, ["Congresso de Milho — Trabalho antigo"]);
+        assert_eq!(
+            import_items(&mut conn, tmp.path(), &items, false).unwrap(),
+            7
+        );
+
+        let lista = |sql: &str| -> Vec<String> {
+            let mut st = conn.prepare(sql).unwrap();
+            let v = st.query_map([], |r| r.get(0)).unwrap().flatten().collect();
+            v
+        };
+        assert_eq!(
+            lista("SELECT nivel FROM formacao ORDER BY nivel"),
+            ["Graduação", "Mestrado"]
+        );
+        assert_eq!(
+            lista("SELECT ano || '-' || COALESCE(ano_fim, '') || ' ' || titulo || ' · ' || vinculo || ' · ' || vinculo_empregaticio || ' · ' || descricao FROM atuacao ORDER BY ano"),
+            [
+                "2015-2015 Bolsista — Universidade X · Bolsista · Não · 03/2015 a 12/2015 · 20 h semanais",
+                "2017- Bolsista — Universidade X · Bolsista · Não · 03/2017 a atual · 20 h semanais"
+            ]
+        );
+        // o registro sem nome foi completado, e não repetido
+        assert_eq!(
+            lista("SELECT descricao FROM dadosgerais WHERE tipo = 'Idiomas' ORDER BY id"),
+            [
+                "Inglês — Leitura: Bem, Fala: Bem, Escrita: Bem",
+                "Espanhol — Leitura: Bem, Fala: Bem, Escrita: Bem"
+            ]
+        );
+        assert_eq!(
+            lista("SELECT descricao FROM eventos ORDER BY id"),
+            ["Trabalho antigo", "Congresso de Milho — Outro trabalho"]
+        );
+
+        // importar de novo, com o mestrado já concluído, não duplica nada
+        let p = write_temp_xml("mesmos_nomes2.xml", &xml.replace("ANOFIM", "2020"));
+        let items = preview(&conn, &p).unwrap();
+        let novos: Vec<&XmlProduction> = items.iter().filter(|i| !i.duplicate).collect();
+        assert!(novos.is_empty(), "{novos:#?}");
+        // e a checagem cruzada concorda com o importador
+        let c = crate::diff::cross_check_db_vs_xml(&conn, &p).unwrap();
+        assert_eq!((c.total_only_xml, c.total_only_db), (0, 0));
+        // o que a checagem cruzada manda importar entra mesmo parecendo repetido
+        let um = std::slice::from_ref(&items[0]);
+        assert_eq!(import_items(&mut conn, tmp.path(), um, false).unwrap(), 0);
+        assert_eq!(import_items(&mut conn, tmp.path(), um, true).unwrap(), 1);
     }
 }

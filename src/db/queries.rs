@@ -708,6 +708,13 @@ pub fn get_app_stats(conn: &Connection, db_path: &str) -> Result<AppStatsDto> {
     })
 }
 
+/// O nível acompanha a subcategoria quando ela é o próprio grau ("Doutorado").
+fn nivel_da_formacao(tipo: Option<&str>, informado: Option<String>) -> Option<String> {
+    tipo.and_then(crate::migration::lattes_xml::grau_da_subcategoria)
+        .map(String::from)
+        .or(informado)
+}
+
 /// (ano_inicio, nivel) atuais de um registro de formação.
 fn get_formacao_extra(conn: &Connection, id: i64) -> Result<(Option<i64>, Option<String>)> {
     Ok(conn
@@ -960,9 +967,10 @@ pub fn insert_record(
             )?;
         }
         "formacao" => {
+            let nivel = nivel_da_formacao(tipo.as_deref(), json_str(data, "nivel"));
             conn.execute(
                 "INSERT INTO formacao (ano, tipo, identifier, file, folder, descricao, horas, log, path, ano_inicio, nivel) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                params![ano, tipo, identifier, file, folder, json_str(data, "descricao"), json_i64(data, "horas"), log, path, json_i64(data, "ano_inicio"), json_str(data, "nivel")],
+                params![ano, tipo, identifier, file, folder, json_str(data, "descricao"), json_i64(data, "horas"), log, path, json_i64(data, "ano_inicio"), nivel],
             )?;
         }
         "encargos" => {
@@ -1190,7 +1198,7 @@ pub fn update_record(
             let descricao = pick_s("descricao", existing.descricao.clone());
             let horas = pick_i("horas", existing.horas);
             let ano_inicio = pick_i("ano_inicio", old_inicio);
-            let nivel = pick_s("nivel", old_nivel);
+            let nivel = nivel_da_formacao(tipo.as_deref(), pick_s("nivel", old_nivel));
             conn.execute(
                 "UPDATE formacao SET ano = ?1, tipo = ?2, identifier = ?3, file = ?4, folder = ?5, descricao = ?6, horas = ?7, log = ?8, path = ?9, ano_inicio = ?10, nivel = ?11 WHERE id = ?12",
                 params![ano, tipo, identifier, file, folder, descricao, horas, log, path, ano_inicio, nivel, id],

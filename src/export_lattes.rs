@@ -294,7 +294,8 @@ fn lugar(cat: &str, r: &RecordDto) -> Option<Lugar> {
             if !t.contains("particip") {
                 return None;
             }
-            let n = fold(r.descricao.as_deref().or(r.titulo.as_deref()).unwrap_or(""));
+            let nome = titulo_de(r);
+            let n = fold(evento_e_trabalho(&nome).0);
             Some(if n.contains("congresso") {
                 EventoCongresso
             } else if n.contains("seminario") {
@@ -311,6 +312,12 @@ fn lugar(cat: &str, r: &RecordDto) -> Option<Lugar> {
         }
         _ => None,
     }
+}
+
+/// "Congresso X — Trabalho" → ("Congresso X", "Trabalho"); sem trabalho, o segundo vem vazio.
+fn evento_e_trabalho(t: &str) -> (&str, &str) {
+    t.split_once(crate::migration::lattes_xml::SEP)
+        .unwrap_or((t, ""))
 }
 
 fn titulo_de(r: &RecordDto) -> String {
@@ -1066,8 +1073,9 @@ fn elemento(l: Lugar, r: &RecordDto, p: &Pessoa, seq: u64, avisos: &mut Vec<Stri
                 EventoEncontro => ("PARTICIPACAO-EM-ENCONTRO", "Encontro"),
                 _ => ("OUTRAS-PARTICIPACOES-EM-EVENTOS-CONGRESSOS", "Outra"),
             };
-            // participação como ouvinte: o título é o do trabalho apresentado (aqui, nenhum)
-            // e o nome do evento vai no detalhamento
+            // o título é o do trabalho apresentado (nenhum, como ouvinte) e o nome do evento vai
+            // no detalhamento
+            let (evento, trabalho) = evento_e_trabalho(&titulo);
             let (db, det) = if nome.starts_with("OUTRAS") {
                 (
                     "DADOS-BASICOS-DE-OUTRAS-PARTICIPACOES-EM-EVENTOS-CONGRESSOS",
@@ -1092,12 +1100,12 @@ fn elemento(l: Lugar, r: &RecordDto, p: &Pessoa, seq: u64, avisos: &mut Vec<Stri
                     db,
                     &[
                         ("NATUREZA", natureza),
-                        ("TITULO", ""),
+                        ("TITULO", trabalho),
                         ("ANO", &ano),
                         ("HOME-PAGE-DO-TRABALHO", &url),
                         ("FORMA-PARTICIPACAO", "Participante"),
                     ],
-                ) + &vazio(&det, &[("NOME-DO-EVENTO", &titulo)])
+                ) + &vazio(&det, &[("NOME-DO-EVENTO", evento)])
                     + &participante_evento(p),
             )
         }

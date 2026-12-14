@@ -17,12 +17,24 @@
   - só o que ainda não está no Lattes (comparado com o XML atual do currículo);
   - os registros criados ou alterados desde uma data;
   - tudo.
-- Na **Checagem Cruzada**, o botão **📤 Exportar “só no banco” para XML** gera direto o arquivo do Importar com os registros que estão no app e não no Lattes. Na aba “Só no Banco”, ele respeita a categoria e a busca escolhidas. Formação, atuação e projetos ficam de fora, porque o Importar não os aceita.
 
   Também dá para limitar o período (ano) e as categorias: produções, softwares, orientações, bancas e eventos. Antes de gerar, a lista mostra para onde cada item vai no Importar, e você escolhe item a item.
 - O arquivo segue a definição oficial do formato do Lattes (DTD), com os itens numerados depois dos que já estão no currículo. Você entra como autor (com o seu ID Lattes), participante da banca ou participante do evento. Ao final, a tela traz o passo a passo do Importar.
 - Ficam de fora do arquivo os tipos que o Importar do Lattes não recebe: formação, atuação, projetos, prêmios e patentes.
+- Na **Checagem Cruzada**, o botão **📤 Exportar “só no banco” para XML** gera direto o arquivo do Importar com os registros que estão no app e não no Lattes. Na aba “Só no Banco”, ele respeita a categoria e a busca escolhidas. Formação, atuação e projetos ficam de fora, porque o Importar não os aceita.
 - A importação aceita também o **.zip** baixado da Plataforma Lattes, sem precisar descompactar: o app lê o XML que está dentro. Vale também nas outras telas que leem o XML (comparação de versões, conferência banco × XML, perfil e bibliometria).
+- **Vínculos profissionais**: a importação traz cada vínculo (emprego, bolsa, estágio) como um registro de Atuação, com cargo, período e tipo, mesmo quando há vários na mesma instituição. Antes eles não eram importados (#23).
+- Correção: graduação e mestrado (ou doutorado) com o mesmo curso e a mesma instituição não são mais tratados como repetidos. O mesmo vale para cargos iguais em anos diferentes e para participações no mesmo evento com outro trabalho ou em outro ano (#28, #23).
+- Correção: os **idiomas** são importados com o nome ("Inglês — Leitura: Bem…"). Os que já estavam sem nome são completados ao importar o XML de novo (#23).
+- Correção: os **eventos** trazem o nome do evento, seguido do trabalho apresentado ("Congresso X — Título do trabalho"), e não só o título do trabalho. Eventos já importados não mudam (#23).
+- Correção: na Checagem Cruzada, o botão ficava em "Importando…" depois de terminar, e alguns itens "só no XML" nunca entravam por se parecerem com outro registro (#22).
+
+### Formação
+- O grau (Graduação, Mestrado, Doutorado…) agora é a própria **Subcategoria**, como na importação do XML, e o Nível é preenchido sozinho. "Formação Acadêmica" não aparece mais em cadastros novos; os registros que já a usam continuam como estão, com o campo Nível, e podem ser trocados para o grau na edição (#27).
+
+### Arquivos
+- Nova opção em Configurações › Pasta de dados: **Manter o nome original do arquivo ao anexar** (#26).
+- Linux: "Mostrar na pasta" seleciona o arquivo no gerenciador do sistema (Dolphin, Nautilus, Nemo…). A abertura de arquivos, pastas e links não herda mais as bibliotecas do AppImage. Os textos não citam mais o Windows Explorer (#21).
 
 ### Concursos e bancas
 - **Código da inscrição**: o pacote de inscrição sai selado (hash SHA-256 de cada arquivo: banco, comprovantes, PDF do currículo e alocação no barema). Ao gerar, o candidato recebe o código (ex.: `A1B2-C3D4-E5F6`, com botão Copiar) para informar no formulário de inscrição; o último código fica guardado na tela.

@@ -66,11 +66,12 @@ pub fn import_lattes_xml_impl(
     db: &Mutex<Connection>,
     root_dir: &Path,
     items: &[XmlProduction],
+    conferidos: bool,
 ) -> Result<usize, String> {
     let mut conn = db
         .lock()
         .map_err(|e| format!("Database lock failed: {}", e))?;
-    lattes_xml::import_items(&mut conn, root_dir, items)
+    lattes_xml::import_items(&mut conn, root_dir, items, conferidos)
 }
 
 #[tauri::command]
@@ -95,8 +96,14 @@ pub fn preview_lattes_xml(
 pub fn import_lattes_xml(
     state: tauri::State<'_, AppState>,
     items: Vec<XmlProduction>,
+    conferidos: Option<bool>,
 ) -> Result<usize, String> {
-    import_lattes_xml_impl(&state.db, &state.root_dir, &items)
+    import_lattes_xml_impl(
+        &state.db,
+        &state.root_dir,
+        &items,
+        conferidos.unwrap_or(false),
+    )
 }
 
 #[tauri::command(async)]

@@ -209,6 +209,22 @@ fn with_clean_url(data: &Value) -> Result<Value, String> {
     Ok(out)
 }
 
+/// Nome-base dos comprovantes novos: montado com os dados do registro ou, se o usuário preferir
+/// (Configurações › Pasta de dados), `None`, que mantém o nome original do arquivo.
+fn nome_comprovante(conn: &Connection, category: &str, rec: &Value) -> Option<String> {
+    let manter: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_metadata WHERE key = 'settings.manter_nome_original'",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+    if manter.as_deref() == Some("true") {
+        return None;
+    }
+    crate::files::naming::record_base_name(category, rec)
+}
+
 pub fn create_record_impl(
     db: &Mutex<Connection>,
     root_dir: &Path,
@@ -259,7 +275,12 @@ pub fn create_record_impl(
                 .map_err(|e| format!("Falha ao criar subpasta '{:?}': {}", target_subfolder, e))?;
         }
 
-        let base = crate::files::naming::record_base_name(category, data);
+        let base = {
+            let conn = db
+                .lock()
+                .map_err(|e| format!("Database lock failed: {}", e))?;
+            nome_comprovante(&conn, category, data)
+        };
 
         for (idx, src_path) in files_to_attach.iter().enumerate() {
             let item_base = if files_to_attach.len() > 1 {
@@ -408,7 +429,7 @@ pub fn update_record_impl(
                 .map_err(|e| format!("Falha ao criar subpasta '{:?}': {}", target_subfolder, e))?;
         }
 
-        let merged = {
+        let base = {
             let conn = db
                 .lock()
                 .map_err(|e| format!("Database lock failed: {}", e))?;
@@ -421,9 +442,8 @@ pub fn update_record_impl(
                     b.insert(k.clone(), v.clone());
                 }
             }
-            base
+            nome_comprovante(&conn, category, &base)
         };
-        let base = crate::files::naming::record_base_name(category, &merged);
 
         for (idx, src_path) in files_to_attach.iter().enumerate() {
             let item_base = if files_to_attach.len() > 1 {
@@ -1106,11 +1126,11 @@ pub fn add_record_attachment(
     }
 
     let json_rec = serde_json::to_value(&rec).unwrap_or(serde_json::Value::Null);
-    let rec_base = crate::files::naming::record_base_name(&category, &json_rec)
-        .unwrap_or_else(|| rec.identifier.clone().unwrap_or_else(|| "doc".to_string()));
-    let base = format!("{}_{}", rec_base, rec.attachments.len() + 1);
-    let att = storage::save_attached_file_as(p, &target_subfolder, &state.root_dir, Some(&base))
-        .map_err(|e| format!("Falha ao salvar anexo: {}", e))?;
+    let base = nome_comprovante(&conn, &category, &json_rec)
+        .map(|b| format!("{}_{}", b, rec.attachments.len() + 1));
+    let att =
+        storage::save_attached_file_as(p, &target_subfolder, &state.root_dir, base.as_deref())
+            .map_err(|e| format!("Falha ao salvar anexo: {}", e))?;
 
     let new_att = AttachmentDto {
         id: None,

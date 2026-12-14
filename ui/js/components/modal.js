@@ -1,6 +1,6 @@
 // Record Create / Edit Modal Component
 
-import { autoresTexto, CATEGORY_SCHEMAS, getCategoryMappings, escapeHtml, horasAtuacao, SEMANAS_POR_SEMESTRE, showToast } from "../utils.js";
+import { autoresTexto, CATEGORY_SCHEMAS, formacaoSemGrau, getCategoryMappings, escapeHtml, horasAtuacao, SEMANAS_POR_SEMESTRE, showToast } from "../utils.js";
 import { api } from "../api.js";
 import { easyClose } from "../theme.js";
 import { FieldHistory } from "./fieldHistory.js";
@@ -396,7 +396,7 @@ export class RecordModal {
       const isFull = field.width === "full";
       const val = record ? (record[field.name] != null ? record[field.name] : "") : "";
 
-      html += `<div class="form-group ${isFull ? "form-group-full" : ""}">`;
+      html += `<div class="form-group ${isFull ? "form-group-full" : ""}" data-field="${escapeHtml(field.name)}">`;
       html += `<label class="form-label" for="field-${field.name}">
         ${escapeHtml(field.label)} ${field.required ? '<span style="color:#ef4444;">*</span>' : ""}
       </label>`;
@@ -409,7 +409,7 @@ export class RecordModal {
         for (const m of groupMappings) {
           const selected = val && val.trim().toLowerCase() === m.description.trim().toLowerCase();
           if (selected) hasSelected = true;
-          html += `<option value="${escapeHtml(m.description)}" data-folder="${escapeHtml(m.folder)}" ${selected ? "selected" : ""}>
+          html += `<option value="${escapeHtml(m.description)}" data-folder="${escapeHtml(m.folder)}" ${selected ? "selected" : ""} ${!selected && this.category === "formacao" && formacaoSemGrau(m.description) ? "hidden" : ""}>
             ${escapeHtml(m.description)}
           </option>`;
         }
@@ -471,6 +471,18 @@ export class RecordModal {
       };
       tipoEl?.addEventListener("change", fill);
       fill();
+    }
+    // campos que só fazem sentido para certas subcategorias (ex.: Nível da formação)
+    for (const f of schema.fields.filter((x) => typeof x.showFor === "function")) {
+      const tipoEl = document.getElementById("field-tipo");
+      const box = this.dynamicFields.querySelector(`[data-field="${f.name}"]`);
+      const upd = () => { box.style.display = f.showFor(tipoEl?.value || "") ? "" : "none"; };
+      tipoEl?.addEventListener("change", () => {
+        upd();
+        // trocou a subcategoria: o valor antigo, agora escondido, não vale mais
+        if (box.style.display === "none") document.getElementById(`field-${f.name}`).value = "";
+      });
+      upd();
     }
     // carga horária total (horas por semestre × semestres do período), atualizada ao digitar
     const hint = document.getElementById("horas-total-hint");

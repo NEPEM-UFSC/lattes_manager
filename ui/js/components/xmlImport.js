@@ -23,6 +23,7 @@ const CATEGORY_ORDER = [
   "bancas",
   "disciplinas",
   "encargos",
+  "vinculos",
 ];
 
 const CATEGORY_FALLBACK = {
@@ -39,6 +40,7 @@ const CATEGORY_FALLBACK = {
   bancas: "Bancas",
   encargos: "Encargos",
   disciplinas: "Disciplinas",
+  vinculos: "Vínculos profissionais",
 };
 
 const CATEGORY_ICONS = {
@@ -55,6 +57,7 @@ const CATEGORY_ICONS = {
   bancas: "👥",
   disciplinas: "📖",
   encargos: "⚡",
+  vinculos: "💼",
 };
 
 function categoryLabel(cat) {
@@ -560,7 +563,7 @@ export class XmlImportModal {
       if (!trimmed) continue;
       const key = trimmed.toLowerCase();
       if (seen.has(key)) continue;
-      if (r.category === "formacao" && titleLower.includes(key)) continue;
+      if (["formacao", "eventos", "vinculos"].includes(r.category) && titleLower.includes(key)) continue;
       seen.add(key);
       parts.push(escapeHtml(trimmed));
     }

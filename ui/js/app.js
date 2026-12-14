@@ -118,7 +118,7 @@ class App {
       onReveal: async (rec) => {
         try {
           await api.revealInExplorer(rec.path);
-          showToast("Localizando arquivo no Windows Explorer...", "info", 2000);
+          showToast("Abrindo a pasta do arquivo...", "info", 2000);
         } catch (err) {
           showToast(`Erro ao localizar arquivo: ${err}`, "error");
         }
