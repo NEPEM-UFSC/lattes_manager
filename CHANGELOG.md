@@ -33,6 +33,7 @@
 - O grau (Graduação, Mestrado, Doutorado…) agora é a própria **Subcategoria**, como na importação do XML, e o Nível é preenchido sozinho. "Formação Acadêmica" não aparece mais em cadastros novos; os registros que já a usam continuam como estão, com o campo Nível, e podem ser trocados para o grau na edição (#27).
 
 ### Arquivos
+- **✂️ Páginas**: no formulário do registro, cada PDF anexado pode virar um comprovante só com as páginas que importam: a primeira e a última (sugestão inicial), só a primeira ou outras ("1, 3-5"), com miniaturas para conferir. O arquivo original não é alterado, e os dados continuam sendo lidos do PDF inteiro ao anexar (#25).
 - Nova opção em Configurações › Pasta de dados: **Manter o nome original do arquivo ao anexar** (#26).
 - Linux: "Mostrar na pasta" seleciona o arquivo no gerenciador do sistema (Dolphin, Nautilus, Nemo…). A abertura de arquivos, pastas e links não herda mais as bibliotecas do AppImage. Os textos não citam mais o Windows Explorer (#21).
 

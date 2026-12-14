@@ -911,7 +911,7 @@ fn collect_content_names(raw: &[u8], out: &mut HashSet<Vec<u8>>) {
 }
 
 /// Remove referências a objetos órfãos a partir do `trailer` em tempo linear O(N).
-fn prune_unreachable_fast(doc: &mut Document) {
+pub(crate) fn prune_unreachable_fast(doc: &mut Document) {
     fn enqueue_refs(obj: &Object, visited: &mut HashSet<ObjectId>, queue: &mut VecDeque<ObjectId>) {
         match obj {
             Object::Reference(id) => {

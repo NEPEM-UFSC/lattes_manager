@@ -1,6 +1,7 @@
 // Record Create / Edit Modal Component
 
 import { autoresTexto, CATEGORY_SCHEMAS, formacaoSemGrau, getCategoryMappings, escapeHtml, horasAtuacao, SEMANAS_POR_SEMESTRE, showToast } from "../utils.js";
+import { escolherPaginas } from "./paginasPdf.js";
 import { api } from "../api.js";
 import { easyClose } from "../theme.js";
 import { FieldHistory } from "./fieldHistory.js";
@@ -149,6 +150,7 @@ export class RecordModal {
           </div>
         </div>
         <div style="display:flex; align-items:center; gap:6px;">
+          ${ext === "PDF" ? `<button type="button" class="btn btn-secondary btn-xs att-pages-btn" title="Usar só algumas páginas como comprovante (ex.: primeira e última)" style="padding:4px 8px;">✂️ Páginas</button>` : ""}
           <button type="button" class="btn btn-secondary btn-xs att-preview-btn" data-idx="${idx}" title="Visualizar comprovante" style="padding:4px 8px;">👁</button>
           <button type="button" class="btn-icon-danger att-remove-btn" data-idx="${idx}" title="Remover este comprovante" style="padding:4px 8px;">&times;</button>
         </div>
@@ -190,6 +192,16 @@ export class RecordModal {
       });
 
       this.attachmentsList.appendChild(card);
+      if (ext === "PDF") {
+        const box = document.createElement("div");
+        this.attachmentsList.appendChild(box);
+        card.querySelector(".att-pages-btn").addEventListener("click", () => {
+          if (box.innerHTML) {
+            box.querySelector('[data-pgx="cancelar"]')?.click();
+            box.innerHTML = "";
+          } else this.cortarPaginas(att, box);
+        });
+      }
     });
   }
 
@@ -624,6 +636,34 @@ export class RecordModal {
           journalEl.classList.add("autofill");
         }
       });
+    }
+  }
+
+  /** Troca um PDF anexado por outro só com as páginas escolhidas; o original fica onde está. */
+  async cortarPaginas(att, box) {
+    try {
+      const origem = att.inteiro || att.sourcePath || (await api.resolveFilePath(att.path));
+      await escolherPaginas(box, origem, {
+        onUsar: ({ path, paginas }) => {
+          const i = this.attachments.indexOf(att);
+          if (i < 0) return; // removido ou formulário fechado nesse meio-tempo
+          this.attachments[i] = {
+            ...att,
+            id: null,
+            file: path.split(/[\\/]/).pop(),
+            path,
+            sourcePath: path,
+            isNew: true,
+            isLinked: false,
+            inteiro: origem, // cortar de novo parte do PDF completo
+          };
+          this.renderAttachmentsList();
+          showToast(`Comprovante com ${paginas.length === 1 ? "1 página" : `${paginas.length} páginas`} pronto. Clique em "Salvar" para confirmar.`, "success", 4000);
+        },
+      });
+    } catch (e) {
+      box.innerHTML = "";
+      showToast(`Não foi possível abrir o PDF: ${e}`, "error");
     }
   }
 

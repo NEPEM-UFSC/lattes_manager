@@ -131,6 +131,7 @@ fn main() {
             commands::biblio_unmerge,
             commands::discentes_report,
             commands::read_pdf_file,
+            commands::extrair_paginas_pdf,
             commands::classify_diagnostics,
             commands::find_similar_records,
             commands::clear_missing_links,

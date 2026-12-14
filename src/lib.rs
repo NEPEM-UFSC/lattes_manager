@@ -17,6 +17,7 @@ pub mod files;
 pub mod metadata;
 pub mod migration;
 pub mod pdf_compress;
+pub mod pdf_paginas;
 pub mod pendencias;
 pub mod qualis;
 pub mod scholar;

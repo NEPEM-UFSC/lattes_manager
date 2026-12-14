@@ -602,7 +602,7 @@ function mockHandler(cmd, args = {}) {
 }
 
 // Comandos que não alteram registros; qualquer outro invalida o cache de get_all_records.
-const KEEPS_RECORDS = /^(ping|scan_pendencias|qualis_preview|qualis_import|qualis_info|qualis_list|citescore_data|citescore_key_status|citescore_test_key|journal_metrics|banca_|biblio_data|discentes_report|export_lattes_|classify_diagnostics|get_|read_|select_|pick_|open_|reveal_|list_|preview_|inspect_|resolve_|find_|suggest_|extract_|analyze_|pdf_|check_|compress_|backup_|create_backup|write_report|export_xlsx|set_setting|set_dropdown_options)/;
+const KEEPS_RECORDS = /^(ping|scan_pendencias|qualis_preview|qualis_import|qualis_info|qualis_list|citescore_data|citescore_key_status|citescore_test_key|journal_metrics|banca_|biblio_data|discentes_report|export_lattes_|classify_diagnostics|get_|read_|select_|pick_|open_|reveal_|list_|preview_|inspect_|resolve_|find_|suggest_|extract_|extrair_|analyze_|pdf_|check_|compress_|backup_|create_backup|write_report|export_xlsx|set_setting|set_dropdown_options)/;
 let allRecordsCache = null;
 
 async function getAllRecordsCached() {
@@ -779,6 +779,7 @@ export const api = {
   // Relatório de comprovantes
   /** PDF escolhido pelo usuário (qualquer pasta), para renderizar páginas no OCR. */
   readPdfFile: async (path) => new Uint8Array(await invokeCommand("read_pdf_file", { path })),
+  extrairPaginasPdf: (path, paginas) => invokeCommand("extrair_paginas_pdf", { path, paginas }),
   readFileBytes: async (relativePath) => new Uint8Array(await invokeCommand("read_file_bytes", { relativePath })),
   readSystemFont: async (name) => new Uint8Array(await invokeCommand("read_system_font", { name })),
   getLattesProfile: (xmlPath = null) => invokeCommand("get_lattes_profile", { xmlPath }),

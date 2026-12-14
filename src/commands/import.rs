@@ -455,6 +455,24 @@ pub async fn read_pdf_file(path: String) -> Result<tauri::ipc::Response, String>
         .map_err(|e| e.to_string())
 }
 
+/// Monta um PDF só com as páginas escolhidas e devolve o caminho dele (pasta temporária).
+/// O original não é alterado.
+#[tauri::command]
+pub async fn extrair_paginas_pdf(
+    app: tauri::AppHandle,
+    path: String,
+    paginas: Vec<u32>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let novo = crate::pdf_paginas::extrair_arquivo(Path::new(path.trim()), &paginas)?;
+        let _ = app.asset_protocol_scope().allow_file(&novo); // para o visualizador
+        Ok(novo.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Diagnóstico da classificação: cada comprovante vinculado é classificado por um modelo
 /// treinado com os demais (atualiza antes o índice de textos).
 #[tauri::command]
