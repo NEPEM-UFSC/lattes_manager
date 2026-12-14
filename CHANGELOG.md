@@ -1,6 +1,6 @@
 # Histórico de versões
 
-## Não publicado
+## 1.5.0
 
 ### Cadastro de usuário
 - Novos campos **Categoria** (graduação, mestrado, doutorado, pós-doc, professor do ensino superior ou da educação básica/técnica, pesquisador, técnico/servidor ou outra, com descrição) e **Instituição**. A instituição é escolhida numa lista de 4.364 instituições de ensino e pesquisa do Brasil (Censo da Educação Superior 2023/INEP + ROR), com busca por nome, sigla ou outros nomes (ex.: “Embrapa Clima Temperado”), priorizando o estado escolhido; quem não acha a sua pode digitar o nome. Fora do Brasil, vale o nome digitado.
