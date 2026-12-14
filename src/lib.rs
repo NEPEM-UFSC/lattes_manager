@@ -12,6 +12,7 @@ pub mod db;
 pub mod diff;
 pub mod discentes;
 pub mod doi;
+pub mod export_lattes;
 pub mod files;
 pub mod metadata;
 pub mod migration;

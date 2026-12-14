@@ -11,6 +11,7 @@ import { renderBaremaEditor } from "./tools/baremaEditor.js";
 import { renderPendenciasTool } from "./tools/pendenciasTool.js";
 import { renderQualisTool } from "./tools/qualisTool.js";
 import { renderDiscentesTool } from "./tools/discentesTool.js";
+import { renderLattesExportTool } from "./tools/lattesExportTool.js";
 import { renderBiblioTool } from "./tools/biblioTool.js";
 import { renderCitescoreTool } from "./tools/citescoreTool.js";
 import { renderDiagnosticoTool } from "./tools/diagnosticoTool.js";
@@ -463,6 +464,8 @@ async function comRetentativa(fn) {
 
 /** A Crossref limita requisições simultâneas: a busca pelo título usa no máximo isto. */
 const CROSSREF_MAX = 5;
+// Categorias que o Importar do Lattes aceita (espelha export_lattes::CATEGORIAS).
+const LATTES_EXPORT_CATS = new Set(["producoes", "patentes", "orientacoes", "bancas", "eventos"]);
 
 // [id, icon, title, description, classId]
 const TOOLS = [
@@ -470,6 +473,7 @@ const TOOLS = [
   ["pendencias", "📋", "Painel de pendências", "Veja os registros sem comprovante, com arquivo ausente, artigos sem DOI ou Qualis e campos vazios, com atalho para corrigir cada um.", "sync"],
   ["cross_check", "🔀", "Checagem Cruzada (BD × XML)", "Compare o banco de dados do software com o XML do Lattes por categoria: interseção (BD ∩ XML), união (BD ∪ XML), faltando no banco e sobrando no banco.", "sync"],
   ["orcid_sync", "🆔", "Sincronizador ORCID (BD × ORCID)", "Consulte a API pública do ORCID, compare com suas produções locais e importe artigos faltantes com 1 clique.", "sync"],
+  ["lattes_export", "📤", "Exportar para o Lattes (XML)", "Gere o arquivo para o Importar do Currículo Lattes com o que você cadastrou aqui: tudo, um período, os alterados desde uma data ou só o que ainda falta lá.", "sync"],
   ["timemachine", "🕰️", "Lattes Time Machine (Comparador)", "Compare o cadastro atual com um novo XML do Lattes (ou compare dois XMLs) e veja todas as novidades, alterações e exclusões.", "sync"],
   ["scholar_unmatched", "🔎", "Artigos do Scholar ausentes no Lattes", "Compare suas publicações do Google Scholar com as do Lattes Manager e cadastre artigos faltantes com 1 clique.", "sync"],
   ["duplicatas", "👯", "Duplicatas e vínculos", "Abre o assistente que liga arquivos soltos aos registros e mostra possíveis registros duplicados.", "sync"],
@@ -740,6 +744,7 @@ export class ToolsView {
       pendencias: () => renderPendenciasTool(this),
       qualis_oficial: () => renderQualisTool(this),
       discentes: () => renderDiscentesTool(this),
+      lattes_export: () => renderLattesExportTool(this),
       bibliometria: () => renderBiblioTool(this),
       citescore: () => renderCitescoreTool(this),
       diagnostico: () => renderDiagnosticoTool(this),
@@ -2454,6 +2459,13 @@ export class ToolsView {
 
     const visibleOnlyXml = filtered.filter((it) => it.status === "only_xml" && it.xml_item);
     const allVisibleXmlSelected = visibleOnlyXml.length > 0 && visibleOnlyXml.every((it) => st.selectedXmlIndices.has(it._idx));
+    // "Só no Banco" exportável para o Importar do Lattes: na aba "Só no Banco" vale o
+    // filtro atual (categoria/busca); fora dela, todos.
+    const soBanco = (st.setFilter === "only_db" ? filtered : indexedItems).filter(
+      (it) => it.status === "only_db" && it.db_id != null
+    );
+    const exportDb = soBanco.filter((it) => LATTES_EXPORT_CATS.has(it.category));
+    const foraDoImportar = soBanco.length - exportDb.length;
 
     this.shell(
       "Checagem Cruzada (Banco de Dados × XML do Lattes)",
@@ -2483,6 +2495,7 @@ export class ToolsView {
             <b style="font-size:13px; color:var(--text-secondary);">Resumo por Categoria (clique em uma linha ou valor para filtrar)</b>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <button type="button" class="btn btn-secondary btn-sm" id="xc-recheck" ${st.loading ? "disabled" : ""}>🔄 Reanalisar</button>
+              ${exportDb.length ? `<button type="button" class="btn btn-primary btn-sm" id="xc-export-db" ${st.exporting ? "disabled" : ""} title="Gera um XML para o Importar da Plataforma Lattes com os registros que estão só no banco${st.setFilter === "only_db" ? " (respeitando a categoria e a busca atuais)" : ""}.${foraDoImportar ? ` ${foraDoImportar} ficam de fora: formação, atuação, projetos e afins não são aceitos pelo Importar.` : ""}">${st.exporting ? "⏳ Gerando XML..." : `📤 Exportar ${exportDb.length} “só no banco” para XML`}</button>` : ""}
               <button type="button" class="btn btn-secondary btn-sm" id="xc-copy-report">📋 Copiar Relatório</button>
               <button type="button" class="btn btn-secondary btn-sm" id="xc-change-xml">📄 Trocar XML</button>
             </div>
@@ -2742,6 +2755,31 @@ export class ToolsView {
         }
       })
     );
+
+    this.el.querySelector("#xc-export-db")?.addEventListener("click", async () => {
+      if (st.exporting || !exportDb.length) return;
+      st.exporting = true;
+      this.toolCrossCheck();
+      try {
+        const r = await api.exportLattesSalvar(
+          exportDb.map((it) => [it.category, it.db_id]),
+          st.xmlPath || null
+        );
+        if (r) {
+          const extra = [
+            r.ignorados ? `${r.ignorados} sem lugar no Importar ficaram de fora` : "",
+            r.avisos?.length ? `${r.avisos.length} aviso(s)` : "",
+          ].filter(Boolean).join(" · ");
+          showToast(`XML gerado com ${r.itens} item(ns)${extra ? ` (${extra})` : ""}. Use-o em Lattes › Importar.`, "success", 7000);
+          api.revealInExplorer(r.path).catch(() => {});
+        }
+      } catch (e) {
+        showToast(String(e), "error", 8000);
+      } finally {
+        st.exporting = false;
+        this.toolCrossCheck();
+      }
+    });
 
     this.el.querySelector("#xc-copy-report")?.addEventListener("click", async () => {
       const lines = [

@@ -7015,3 +7015,81 @@ body.bc-dragging,
   .us-principal, .us-grid-3, .us-grid-2 { grid-template-columns: 1fr; }
   .us-col { flex-direction: column; }
 }
+
+/* ---------- Exportar para o Lattes (XML) ---------- */
+.lx-modos {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+.lx-modos label,
+.lx-linha label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+}
+.lx-modos small {
+  color: var(--text-secondary);
+}
+.lx-modos input[type="date"] {
+  width: auto;
+  padding: 3px 8px;
+}
+.lx-linha {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 8px;
+  font-size: 13.5px;
+}
+.lx-linha input[type="number"] {
+  width: 90px;
+  padding: 3px 8px;
+}
+.data-table tr.lx-fora td {
+  opacity: 0.55;
+}
+.ql-step.lx-pronto {
+  border-color: var(--success, #16a34a);
+}
+.lx-pronto ul {
+  margin: 6px 0 0 18px;
+  font-size: 13px;
+}
+.lx-ajuda {
+  margin-top: 12px;
+  font-size: 13.5px;
+}
+.lx-ajuda summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.lx-ajuda ol {
+  margin: 8px 0 4px 20px;
+  display: grid;
+  gap: 4px;
+}
+.lx-table td:first-child,
+.lx-table th:first-child {
+  width: 36px;
+}
+.lx-table td:nth-child(3) {
+  width: 22%;
+}
+.lx-table td:nth-child(4) {
+  width: 28%;
+}
+.lx-resumo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.lx-resumo b {
+  color: var(--text-primary);
+}

@@ -546,6 +546,20 @@ function mockHandler(cmd, args = {}) {
     case "biblio_unmerge":
       return 1;
 
+    case "export_lattes_listar": {
+      const c = (category, id, tipo, ano, titulo, destino, aviso = null) => ({ category, id, tipo, ano, titulo, destino, aviso, alterado: "2026-11-20 10:00:00" });
+      return [
+        c("producoes", 1, "Artigos completos", 2026, "Seleção genômica em trigo tropical", "Artigos completos publicados"),
+        c("producoes", 2, "Resumos expandidos", 2025, "Fenotipagem por drones em soja", "Trabalhos publicados em anais de eventos"),
+        c("producoes", 3, "Trabalhos/palestras", 2025, "Modelos mistos no melhoramento", "Apresentação de Trabalho"),
+        c("producoes", 4, "Cartas, mapas ou similares", 2024, "Mapa de solos do campus", null, "O Importar do Lattes não recebe este tipo: cadastre direto no Lattes."),
+        c("orientacoes", 5, "Iniciação Científica", 2026, "Tolerância ao calor em aveia", "Orientações e Supervisões", "Instituição e curso ficam em branco: complete no Lattes depois de importar."),
+        c("bancas", 6, "Doutorado", 2026, "Interação genótipo × ambiente em milho", "Bancas", "Instituição e curso ficam em branco: complete no Lattes depois de importar."),
+        c("eventos", 7, "Participação em eventos", 2025, "Congresso Brasileiro de Melhoramento de Plantas", "Eventos", "Confira o tipo de evento e a forma de participação no Lattes depois de importar."),
+      ];
+    }
+    case "export_lattes_salvar":
+      return { path: "C:\\Users\\Fulana\\Documents\\importar_no_lattes_2026-12-09.xml", itens: args.itens.length, ignorados: 0, avisos: [], primeira_sequencia: 459 };
     case "discentes_report": {
       const d = (orientacao_id, aluno, nivel, ano_orientacao, confianca, autor = aluno, fora_periodo = false) => ({ orientacao_id, aluno, nivel, ano_orientacao, autor, confianca, fora_periodo });
       return {
@@ -588,7 +602,7 @@ function mockHandler(cmd, args = {}) {
 }
 
 // Comandos que não alteram registros; qualquer outro invalida o cache de get_all_records.
-const KEEPS_RECORDS = /^(ping|scan_pendencias|qualis_preview|qualis_import|qualis_info|qualis_list|citescore_data|citescore_key_status|citescore_test_key|journal_metrics|banca_|biblio_data|discentes_report|classify_diagnostics|get_|read_|select_|pick_|open_|reveal_|list_|preview_|inspect_|resolve_|find_|suggest_|extract_|analyze_|pdf_|check_|compress_|backup_|create_backup|write_report|export_xlsx|set_setting|set_dropdown_options)/;
+const KEEPS_RECORDS = /^(ping|scan_pendencias|qualis_preview|qualis_import|qualis_info|qualis_list|citescore_data|citescore_key_status|citescore_test_key|journal_metrics|banca_|biblio_data|discentes_report|export_lattes_|classify_diagnostics|get_|read_|select_|pick_|open_|reveal_|list_|preview_|inspect_|resolve_|find_|suggest_|extract_|analyze_|pdf_|check_|compress_|backup_|create_backup|write_report|export_xlsx|set_setting|set_dropdown_options)/;
 let allRecordsCache = null;
 
 async function getAllRecordsCached() {
@@ -891,6 +905,9 @@ export const api = {
       xmlPathOld: xmlPathOld || null,
       xml_path_old: xmlPathOld || null,
     }),
+  exportLattesListar: (filtro) => invokeCommand("export_lattes_listar", { filtro }),
+  exportLattesSalvar: (itens, xmlPath = null) =>
+    invokeCommand("export_lattes_salvar", { itens, xmlPath, xml_path: xmlPath }),
   crossCheckLattesXml: (xmlPath) =>
     invokeCommand("cross_check_lattes_xml", {
       xmlPath,

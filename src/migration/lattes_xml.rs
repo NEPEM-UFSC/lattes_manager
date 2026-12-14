@@ -1592,6 +1592,22 @@ fn xml_from_zip(bytes: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Atributos do elemento DADOS-GERAIS (nome, nacionalidade, sexo…) do XML do Lattes.
+pub fn dados_gerais_attrs(path: &Path) -> Result<HashMap<String, String>, String> {
+    let text = decode_bytes(&read_xml_bytes(path)?);
+    let mut reader = Reader::from_str(&text);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) if e.name().as_ref() == b"DADOS-GERAIS" => {
+                return Ok(attrs_of(&e));
+            }
+            Ok(Event::Eof) => return Err("DADOS-GERAIS ausente no XML".into()),
+            Err(e) => return Err(format!("XML inválido: {e}")),
+            _ => {}
+        }
+    }
+}
+
 /// Faz o parse do XML Lattes e retorna todos os itens encontrados (sem marcar duplicatas).
 pub fn parse_lattes_xml(path: &Path) -> Result<Vec<XmlProduction>, String> {
     let bytes = read_xml_bytes(path)?;

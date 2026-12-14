@@ -6,7 +6,7 @@ use super::*;
 // XML LATTES / CONFIGURAÇÕES
 // ==========================================
 
-pub(super) fn resolve_xml_path(root_dir: &Path, xml_path: Option<&str>) -> PathBuf {
+pub fn resolve_xml_path(root_dir: &Path, xml_path: Option<&str>) -> PathBuf {
     match xml_path.map(str::trim).filter(|s| !s.is_empty()) {
         Some(p) => PathBuf::from(p),
         None => {

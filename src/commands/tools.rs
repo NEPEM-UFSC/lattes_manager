@@ -745,3 +745,62 @@ pub async fn fill_issn_openalex(
     out.preenchidos = crate::qualis::store_issn(&conn, &rows, &parsed);
     Ok(out)
 }
+
+// ==========================================
+// EXPORTAR PARA O LATTES (XML DO "IMPORTAR")
+// ==========================================
+
+/// Registros que podem ir para o XML de importação do Lattes, com os filtros aplicados.
+#[tauri::command(async)]
+pub fn export_lattes_listar(
+    state: tauri::State<'_, AppState>,
+    filtro: crate::export_lattes::Filtro,
+) -> Result<Vec<crate::export_lattes::Candidato>, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    crate::export_lattes::listar(&conn, &state.root_dir, &filtro)
+}
+
+#[derive(serde::Serialize)]
+pub struct ExportLattesSalvo {
+    pub path: String,
+    #[serde(flatten)]
+    pub gerado: crate::export_lattes::Gerado,
+}
+
+/// Gera o XML com os registros escolhidos e pergunta onde salvar. None = cancelado.
+#[tauri::command(async)]
+pub fn export_lattes_salvar(
+    state: tauri::State<'_, AppState>,
+    itens: Vec<(String, i64)>,
+    xml_path: Option<String>,
+) -> Result<Option<ExportLattesSalvo>, String> {
+    if itens.is_empty() {
+        return Err("Nenhum registro selecionado.".into());
+    }
+    let xml = resolve_xml_path(&state.root_dir, xml_path.as_deref());
+    let (bytes, gerado) = {
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        let pessoa = crate::export_lattes::pessoa(&conn, &xml);
+        let base = crate::export_lattes::sequencia_do_xml(&xml);
+        crate::export_lattes::montar(&conn, &itens, &pessoa, base)?
+    };
+    let nome = format!(
+        "importar_no_lattes_{}.xml",
+        chrono::Local::now().format("%Y-%m-%d")
+    );
+    let Some(target) = rfd::FileDialog::new()
+        .set_title("Salvar XML para importar no Lattes")
+        .set_file_name(&nome)
+        .add_filter("XML (*.xml)", &["xml"])
+        .save_file()
+    else {
+        return Ok(None);
+    };
+    std::fs::write(&target, bytes)
+        .map_err(|e| format!("Falha ao gravar '{}': {}", target.display(), e))?;
+    state.remember_saved(&target);
+    Ok(Some(ExportLattesSalvo {
+        path: target.to_string_lossy().to_string(),
+        gerado,
+    }))
+}

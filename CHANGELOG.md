@@ -13,6 +13,15 @@
 - Banca avaliadora › Detalhar currículo: cada artigo mostra o DOI abaixo da revista (artigo / revista / DOI), clicável para abrir o artigo.
 
 ### XML do Lattes
+- Nova ferramenta **📤 Exportar para o Lattes (XML)**, em Ferramentas › Sincronização. Ela gera o arquivo para o **Importar** do Currículo Lattes com o que você cadastrou no app. Dá para exportar:
+  - só o que ainda não está no Lattes (comparado com o XML atual do currículo);
+  - os registros criados ou alterados desde uma data;
+  - tudo.
+- Na **Checagem Cruzada**, o botão **📤 Exportar “só no banco” para XML** gera direto o arquivo do Importar com os registros que estão no app e não no Lattes. Na aba “Só no Banco”, ele respeita a categoria e a busca escolhidas. Formação, atuação e projetos ficam de fora, porque o Importar não os aceita.
+
+  Também dá para limitar o período (ano) e as categorias: produções, softwares, orientações, bancas e eventos. Antes de gerar, a lista mostra para onde cada item vai no Importar, e você escolhe item a item.
+- O arquivo segue a definição oficial do formato do Lattes (DTD), com os itens numerados depois dos que já estão no currículo. Você entra como autor (com o seu ID Lattes), participante da banca ou participante do evento. Ao final, a tela traz o passo a passo do Importar.
+- Ficam de fora do arquivo os tipos que o Importar do Lattes não recebe: formação, atuação, projetos, prêmios e patentes.
 - A importação aceita também o **.zip** baixado da Plataforma Lattes, sem precisar descompactar: o app lê o XML que está dentro. Vale também nas outras telas que leem o XML (comparação de versões, conferência banco × XML, perfil e bibliometria).
 
 ### Concursos e bancas
