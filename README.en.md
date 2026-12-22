@@ -40,6 +40,35 @@ gh attestation verify <installer> --repo NEPEM-UFSC/lattes_manager       # origi
 
 On Windows, `Get-FileHash <installer>` prints the checksum to compare with `SHA256SUMS.txt`.
 
+### Arch Linux (AUR)
+
+Lattes Manager is also available in the
+[Arch User Repository (AUR)](https://aur.archlinux.org/packages/lattes-manager-bin)
+through the `lattes-manager-bin` package, maintained
+by the community ([@jecogeo](https://github.com/jecogeo))
+using the project's official binaries.
+
+To install manually, with `git` and `base-devel`
+already installed:
+
+```sh
+git clone https://aur.archlinux.org/lattes-manager-bin.git
+cd lattes-manager-bin
+```
+
+After reviewing the `PKGBUILD` and other package files,
+run as a regular user:
+
+```sh
+makepkg -si
+```
+
+Alternatively, use an AUR helper such as `yay`:
+
+```sh
+yay -S lattes-manager-bin
+```
+
 ## Building
 
 Requirements: stable [Rust](https://rustup.rs) and Tauri CLI 2 (`cargo install tauri-cli --version "^2"` or `npm install -g @tauri-apps/cli`). On Linux, also install the WebKitGTK dependencies listed in [.github/workflows/ci.yml](.github/workflows/ci.yml).
