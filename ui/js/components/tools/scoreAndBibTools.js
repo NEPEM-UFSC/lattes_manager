@@ -2,10 +2,11 @@
 // e Exportador Bibliográfico (BibTeX / RIS / ABNT / Vancouver).
 
 import { api } from "../../api.js";
-import { CATEGORY_SCHEMAS, escapeHtml, showToast } from "../../utils.js";
+import { autoresLista, CATEGORY_SCHEMAS, escapeHtml, showToast } from "../../utils.js";
 import { BASE_LABEL, cloneGroups, cloneRules, DEFAULT_BAREMAS, labelSemCodigo, recordHasProof, resolveBaremas, RN114_TABELAS, scoreRecords } from "../../scoring.js";
 import { describeMatch, openBaremaEditor } from "./baremaEditor.js";
 import { carregarFi, comMetricas } from "../../revistas.js";
+import { autoresAbnt, autoresBib, autoresDoRegistro, autoresVancouver } from "../../autores.js";
 
 // ==========================================
 // 1. SIMULADOR DE PONTUAÇÃO (os baremas são cadastrados em baremaEditor.js)
@@ -574,55 +575,8 @@ export async function renderScoreCalculatorTool(view) {
 // ==========================================
 // 2. EXPORTADOR BIBLIOGRÁFICO (BibTeX / RIS / ABNT / Vancouver)
 // ==========================================
-const LOWER_PT_SET = new Set(["a", "ao", "aos", "as", "com", "da", "das", "de", "do", "dos", "e", "em", "na", "nas", "no", "nos", "o", "os", "ou", "para", "pela", "pelas", "pelo", "pelos", "por", "sem", "sob", "sobre", "van", "von", "der", "di", "du", "le"]);
-
 function stripAccents(s) {
   return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-}
-
-function formatAbntAuthor(raw) {
-  const s = String(raw || "").trim().replace(/\s+/g, " ");
-  if (!s) return "AUTOR, Desconhecido";
-  if (s.includes(",")) {
-    const [last, ...rest] = s.split(",");
-    return `${last.trim().toLocaleUpperCase("pt-BR")}, ${rest.join(",").trim()}`;
-  }
-  const parts = s.split(" ").filter(Boolean);
-  if (parts.length < 2) return s.toLocaleUpperCase("pt-BR");
-  let last = parts.pop();
-  if (/^(Filho|Júnior|Junior|Neto|Sobrinho|Jr\.?)$/i.test(last) && parts.length > 1) {
-    last = `${parts.pop()} ${last}`;
-  }
-  const initials = parts.filter((p) => !LOWER_PT_SET.has(p.toLowerCase())).map((p) => `${p[0].toLocaleUpperCase("pt-BR")}.`).join(" ");
-  return `${last.toLocaleUpperCase("pt-BR")}, ${initials}`;
-}
-
-function formatVancouverAuthor(raw) {
-  const s = String(raw || "").trim().replace(/\s+/g, " ");
-  if (!s) return "Author";
-  if (s.includes(",")) {
-    const [last, rest] = s.split(",");
-    const ini = String(rest || "").trim().split(/[\s.]+/).filter(Boolean).map((p) => p[0].toUpperCase()).join("");
-    return `${last.trim()} ${ini}`.trim();
-  }
-  const parts = s.split(" ").filter(Boolean);
-  if (parts.length < 2) return s;
-  let last = parts.pop();
-  if (/^(Filho|Júnior|Junior|Neto|Sobrinho|Jr\.?)$/i.test(last) && parts.length > 1) {
-    last = `${parts.pop()} ${last}`;
-  }
-  const ini = parts.filter((p) => !LOWER_PT_SET.has(p.toLowerCase())).map((p) => p[0].toUpperCase()).join("");
-  return `${last} ${ini}`.trim();
-}
-
-function formatBibAuthor(raw) {
-  const s = String(raw || "").trim().replace(/\s+/g, " ");
-  if (!s) return "Autor Desconhecido";
-  if (s.includes(",")) return s;
-  const parts = s.split(" ").filter(Boolean);
-  if (parts.length < 2) return s;
-  const last = parts.pop();
-  return `${last}, ${parts.join(" ")}`;
 }
 
 function extractDoi(rec) {
@@ -641,7 +595,7 @@ function escapeLatex(s) {
 }
 
 function makeBibKey(author, year, title, usedKeys) {
-  const firstWordAuthor = stripAccents(formatBibAuthor(author).split(",")[0]).toLowerCase().replace(/[^a-z0-9]/g, "") || "autor";
+  const firstWordAuthor = stripAccents(author.sobrenome).toLowerCase().replace(/[^a-z0-9]/g, "") || "autor";
   const stop = new Set(["the", "and", "for", "with", "sobre", "para", "uma", "dos", "das", "from", "into"]);
   const words = stripAccents(title).toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length >= 3 && !stop.has(w));
   const titleSlug = words[0] || "work";
@@ -675,13 +629,13 @@ function detectRisType(tipo) {
 
 function toBibTeX(recs, opts) {
   const used = new Set();
-  const bibAuthor = formatBibAuthor(opts.authorName);
   return recs.map((r) => {
     const entryType = detectBibType(r.tipo);
-    const key = makeBibKey(opts.authorName, r.ano, r.titulo, used);
+    const autores = autoresDoRegistro(r, opts.authorName);
+    const key = makeBibKey(autores[0], r.ano, r.titulo, used);
     const doi = extractDoi(r);
     const lines = [`@${entryType}{${key},`];
-    lines.push(`  author = {${escapeLatex(bibAuthor)}},`);
+    lines.push(`  author = {${escapeLatex(autoresBib(autores).join(" and "))}},`);
     lines.push(`  title = {${escapeLatex(r.titulo || "Sem título")}},`);
     if (r.journal) {
       const venueField = entryType === "book" ? "publisher" : entryType === "inproceedings" || entryType === "incollection" ? "booktitle" : "journal";
@@ -705,12 +659,11 @@ function toBibTeX(recs, opts) {
 }
 
 function toRis(recs, opts) {
-  const risAuthor = formatBibAuthor(opts.authorName);
   return recs.map((r) => {
     const doi = extractDoi(r);
     const lines = [
       `TY  - ${detectRisType(r.tipo)}`,
-      `AU  - ${risAuthor}`,
+      ...autoresBib(autoresDoRegistro(r, opts.authorName)).map((a) => `AU  - ${a}`),
       `TI  - ${r.titulo || "Sem título"}`,
     ];
     if (r.journal) lines.push(`JO  - ${r.journal}`);
@@ -727,10 +680,10 @@ function toRis(recs, opts) {
 }
 
 function toAbnt(recs, opts) {
-  const au = formatAbntAuthor(opts.authorName);
   return recs.map((r) => {
     const doi = extractDoi(r);
-    const parts = [`${au}. ${String(r.titulo || "Sem título").replace(/\.$/, "")}.`];
+    const au = autoresAbnt(autoresDoRegistro(r, opts.authorName));
+    const parts = [`${au.replace(/\.$/, "")}. ${String(r.titulo || "Sem título").replace(/\.$/, "")}.`];
     if (r.journal) parts.push(`${String(r.journal).replace(/\.$/, "")},`);
     if (r.ano) parts.push(`${r.ano}.`);
     if (doi) parts.push(`DOI: https://doi.org/${doi}.`);
@@ -744,9 +697,9 @@ function toAbnt(recs, opts) {
 }
 
 function toVancouver(recs, opts) {
-  const au = formatVancouverAuthor(opts.authorName);
   return recs.map((r, i) => {
     const doi = extractDoi(r);
+    const au = autoresVancouver(autoresDoRegistro(r, opts.authorName));
     const parts = [`${i + 1}. ${au}. ${String(r.titulo || "Sem título").replace(/\.$/, "")}.`];
     if (r.journal) parts.push(`${String(r.journal).replace(/\.$/, "")}.`);
     if (r.ano) parts.push(`${r.ano};`);
@@ -784,7 +737,7 @@ export function renderBibExporterTool(view) {
     ]).then(([prods, savedProf, xmlProf]) => {
       st.producoes = Array.isArray(prods) ? prods : [];
       const pName = savedProf?.values?.nome_citacoes || savedProf?.values?.nome || xmlProf?.nome_citacoes || xmlProf?.nome || "";
-      if (pName && !st.authorName) st.authorName = String(pName).trim();
+      if (pName && !st.authorName) st.authorName = String(pName).split(";")[0].trim();
       st.loading = false;
       if (view.active === "bib_exporter") renderBibExporterTool(view);
     });
@@ -817,6 +770,7 @@ export function renderBibExporterTool(view) {
     })
     .sort((a, b) => (b.ano || 0) - (a.ano || 0) || String(a.titulo || "").localeCompare(String(b.titulo || ""), "pt-BR"));
 
+  const semAutores = filtered.filter((r) => !autoresLista(r.autores).length).length;
   const opts = {
     authorName: st.authorName || "Autor",
     includeNotes: Boolean(st.includeNotes),
@@ -866,10 +820,10 @@ export function renderBibExporterTool(view) {
         </div>
 
         <div class="tl-bar" style="flex-wrap:wrap; gap:12px; margin-top:8px; align-items:center;">
-          <div style="display:flex; align-items:center; gap:6px; flex:1; min-width:240px;">
-            <label for="bib-author" style="font-size:12.5px; font-weight:600; white-space:nowrap;">Autor principal:</label>
+          ${semAutores ? `<div style="display:flex; align-items:center; gap:6px; flex:1; min-width:240px;">
+            <label for="bib-author" style="font-size:12.5px; font-weight:600; white-space:nowrap;">Autor para ${semAutores} sem autores:</label>
             <input type="text" id="bib-author" class="form-input" value="${escapeHtml(st.authorName)}" placeholder="Nome do autor (preenchido do perfil)" style="height:30px; flex:1;" />
-          </div>
+          </div>` : ""}
           <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; cursor:pointer;">
             <input type="checkbox" id="bib-only-doi" ${st.onlyDoi ? "checked" : ""} /> Apenas com DOI
           </label>
