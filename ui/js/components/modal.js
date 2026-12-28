@@ -3,6 +3,7 @@
 import { autoresTexto, CATEGORY_SCHEMAS, formacaoSemGrau, getCategoryMappings, escapeHtml, horasAtuacao, SEMANAS_POR_SEMESTRE, showToast } from "../utils.js";
 import { escolherPaginas } from "./paginasPdf.js";
 import { api } from "../api.js";
+import { valorArte } from "../arte.js";
 import { easyClose } from "../theme.js";
 import { FieldHistory } from "./fieldHistory.js";
 import { ProofPickerModal } from "./proofPicker.js";
@@ -406,7 +407,7 @@ export class RecordModal {
 
     for (const field of schema.fields) {
       const isFull = field.width === "full";
-      const val = record ? (record[field.name] != null ? record[field.name] : "") : "";
+      const val = field.arte ? valorArte(record, field.name) : record ? (record[field.name] != null ? record[field.name] : "") : "";
 
       html += `<div class="form-group ${isFull ? "form-group-full" : ""}" data-field="${escapeHtml(field.name)}">`;
       html += `<label class="form-label" for="field-${field.name}">

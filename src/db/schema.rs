@@ -520,6 +520,7 @@ pub fn create_tables(conn: &Connection) -> Result<()> {
     conn.execute_batch(crate::custom::SCHEMA_SQL)?;
     conn.execute_batch(crate::classify::SCHEMA_SQL)?;
     migrate(conn, existing > 0)?;
+    garante_coluna_arte(conn)?;
 
     // Migra registros legados de x_atuacao para a tabela nativa atuacao
     let _ = conn.execute(
@@ -719,6 +720,21 @@ FROM custom_records WHERE category = 'x_atuacao'
     );
 
     let _ = crate::db::queries::cleanup_external_attachments(conn);
+    Ok(())
+}
+
+/// Campos próprios da produção artística (JSON; ver src/arte.rs). Fica fora de `MIGRATIONS` para
+/// não ocupar um número de versão: o mesmo banco pode ser aberto pelo app original, cuja próxima
+/// migração seria pulada.
+fn garante_coluna_arte(conn: &Connection) -> Result<()> {
+    let existe: i64 = conn.query_row(
+        "SELECT count(*) FROM pragma_table_info('producoes') WHERE name = 'arte'",
+        [],
+        |r| r.get(0),
+    )?;
+    if existe == 0 {
+        conn.execute_batch("ALTER TABLE producoes ADD COLUMN arte TEXT;")?;
+    }
     Ok(())
 }
 

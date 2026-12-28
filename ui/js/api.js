@@ -553,6 +553,7 @@ function mockHandler(cmd, args = {}) {
         c("producoes", 2, "Resumos expandidos", 2025, "Fenotipagem por drones em soja", "Trabalhos publicados em anais de eventos"),
         c("producoes", 3, "Trabalhos/palestras", 2025, "Modelos mistos no melhoramento", "Apresentação de Trabalho"),
         c("producoes", 4, "Cartas, mapas ou similares", 2024, "Mapa de solos do campus", null, "O Importar do Lattes não recebe este tipo: cadastre direto no Lattes."),
+        c("producoes", 8, "Artes cênicas", 2025, "Espetáculo de exemplo", "Produção artística/cultural"),
         c("orientacoes", 5, "Iniciação Científica", 2026, "Tolerância ao calor em aveia", "Orientações e Supervisões", "Instituição e curso ficam em branco: complete no Lattes depois de importar."),
         c("bancas", 6, "Doutorado", 2026, "Interação genótipo × ambiente em milho", "Bancas", "Instituição e curso ficam em branco: complete no Lattes depois de importar."),
         c("eventos", 7, "Participação em eventos", 2025, "Congresso Brasileiro de Melhoramento de Plantas", "Eventos", "Confira o tipo de evento e a forma de participação no Lattes depois de importar."),

@@ -1461,6 +1461,8 @@ class App {
 
     let fieldsHtml = "";
     for (const field of schema.fields || []) {
+      // campos da obra só quando valem para todos os registros marcados
+      if (field.arte && !records.every((r) => field.showFor(r.tipo))) continue;
       const isFull = field.width === "full";
       const fieldId = `batch-field-${field.name}`;
 

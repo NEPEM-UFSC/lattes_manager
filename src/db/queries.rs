@@ -427,7 +427,7 @@ pub fn list_producoes(
     year: Option<i64>,
     tipo: Option<&str>,
 ) -> Result<Vec<ProducoesRecord>> {
-    let mut sql = "SELECT id, ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, url, citations, issn, autores FROM producoes WHERE 1=1".to_string();
+    let mut sql = "SELECT id, ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, url, citations, issn, autores, arte FROM producoes WHERE 1=1".to_string();
     let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
     if let Some(y) = year {
@@ -805,7 +805,7 @@ pub fn get_record_by_id(conn: &Connection, category: &str, id: i64) -> Result<Re
         }
         "producoes" => {
             let mut stmt = conn.prepare(
-                "SELECT id, ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, url, citations, issn, autores FROM producoes WHERE id = ?1",
+                "SELECT id, ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, url, citations, issn, autores, arte FROM producoes WHERE id = ?1",
             )?;
             stmt.query_row([id], ProducoesRecord::from_row)
                 .map(Into::into)?
@@ -1040,9 +1040,10 @@ pub fn insert_record(
             let citations = data.get("citations").and_then(|c| c.as_i64());
             let issn = json_str(data, "issn").and_then(|s| crate::qualis::normalize_issn(&s));
             let autores = data.get("autores").and_then(|v| autores_para_json(v, None));
+            let arte = crate::arte::aplicar(data, None);
             conn.execute(
-                "INSERT INTO producoes (ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, citations, issn, autores) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-                params![ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, citations, issn, autores],
+                "INSERT INTO producoes (ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, citations, issn, autores, arte) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                params![ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, citations, issn, autores, arte],
             )?;
         }
         "orientacoes" | "bancas" => {
@@ -1391,9 +1392,10 @@ pub fn update_record(
                 Some(v) => autores_para_json(v, existing.autores.as_deref()),
                 None => existing.autores,
             };
+            let arte = crate::arte::aplicar(data, existing.arte.as_deref());
             conn.execute(
-                "UPDATE producoes SET ano = ?1, tipo = ?2, identifier = ?3, file = ?4, folder = ?5, titulo = ?6, journal = ?7, qualis = ?8, log = ?9, path = ?10, citations = ?11, issn = ?12, autores = ?13 WHERE id = ?14",
-                params![ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, citations, issn, autores, id],
+                "UPDATE producoes SET ano = ?1, tipo = ?2, identifier = ?3, file = ?4, folder = ?5, titulo = ?6, journal = ?7, qualis = ?8, log = ?9, path = ?10, citations = ?11, issn = ?12, autores = ?13, arte = ?14 WHERE id = ?15",
+                params![ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, citations, issn, autores, arte, id],
             )?;
         }
         "orientacoes" | "bancas" => {

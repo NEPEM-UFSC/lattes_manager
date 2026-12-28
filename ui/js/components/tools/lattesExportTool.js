@@ -184,6 +184,7 @@ export function renderLattesExportTool(view) {
           <li>No passo 2, marque os módulos e escolha em <b>"Produção C&amp;T a partir de"</b> o menor ano dos itens; senão os mais antigos nem aparecem.</li>
           <li>No passo 3, marque os itens com <b>quadrado verde</b> (novos). Os vermelhos já existem no seu currículo, pelo título, e o Lattes não deixa importá-los.</li>
           <li>Depois, complete no Lattes o que o app não guarda: instituição e curso das orientações e bancas, tipo de participação nos eventos, páginas e volume dos artigos.</li>
+          <li>Produção artística: importe primeiro <b>um item só</b> e confira natureza, atividade e datas no Lattes antes de enviar o resto.</li>
           <li>Confira o resultado nas listas do Lattes: o Exportar só mostra a versão publicada, depois de você atualizar o currículo.</li>
         </ol>
         <p class="pd-more">Fora do Importar ficam formação, atuação profissional, projetos, prêmios e patentes: esses se cadastram direto no Lattes.</p>
