@@ -39,6 +39,9 @@ pub struct XmlProduction {
     /// Autores da produção, na ordem de autoria do XML.
     #[serde(default)]
     pub autores: Vec<XmlAutor>,
+    /// Produção artística: campos da obra (ver `crate::arte`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub arte: crate::arte::Campos,
     /// Orientações: "Em andamento" ou "Concluída".
     #[serde(default)]
     pub situacao: Option<String>,
@@ -104,6 +107,7 @@ impl XmlProduction {
             disciplina: None,
             url: None,
             autores: Vec::new(),
+            arte: Default::default(),
             situacao: None,
             papel: None,
             ano_inicio: None,
@@ -225,26 +229,6 @@ const PRODUC_KINDS: &[(&str, &str, &str)] = &[
     ),
     (
         "APRESENTACAO-DE-OBRA-ARTISTICA",
-        "Produção artística/cultural",
-        "5_producoes\\artistica_cultural\\",
-    ),
-    (
-        "MUSICA",
-        "Produção artística/cultural",
-        "5_producoes\\artistica_cultural\\",
-    ),
-    (
-        "ARTES-CENICAS",
-        "Produção artística/cultural",
-        "5_producoes\\artistica_cultural\\",
-    ),
-    (
-        "ARTES-VISUAIS",
-        "Produção artística/cultural",
-        "5_producoes\\artistica_cultural\\",
-    ),
-    (
-        "OUTRA-PRODUCAO-ARTISTICA-CULTURAL",
         "Produção artística/cultural",
         "5_producoes\\artistica_cultural\\",
     ),
@@ -878,6 +862,9 @@ pub fn category_group(cat: &str) -> &'static str {
 }
 
 fn lookup_kind(elem: &str) -> Option<(&'static str, &'static str, &'static str, &'static str)> {
+    if let Some(a) = crate::arte::do_elemento(elem) {
+        return Some(("producoes", a.elemento, a.nome, a.folder));
+    }
     for &(cat, slice) in &[
         ("producoes", PRODUC_KINDS),
         ("orientacoes", ORIENT_KINDS),
@@ -1021,6 +1008,11 @@ impl Builder {
                 let mut autores = self.autores;
                 autores.sort_by_key(|(o, _)| *o);
                 item.autores = autores.into_iter().map(|(_, a)| a).collect();
+                if let Some(t) = crate::arte::do_elemento(self.elem) {
+                    item.arte = crate::arte::do_xml(t, &self.basic, &self.detail);
+                    item.journal =
+                        first_attr(&self.detail, &[crate::arte::PROMOTORA]).map(|j| clean_text(&j));
+                }
                 Some(item)
             }
             "orientacoes" => {
@@ -2696,8 +2688,8 @@ pub fn import_items(
             }
             _ => {
                 tx.execute(
-                    "INSERT INTO producoes (ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, url, autores) VALUES (?1, ?2, ?3, NULL, ?4, ?5, ?6, '', ?7, NULL, ?8, ?9)",
-                    params![it.ano, it.tipo, it.doi, folder, it.titulo, it.journal, log, it.url, autores_json(&it.autores)],
+                    "INSERT INTO producoes (ano, tipo, identifier, file, folder, titulo, journal, qualis, log, path, url, autores, arte) VALUES (?1, ?2, ?3, NULL, ?4, ?5, ?6, '', ?7, NULL, ?8, ?9, ?10)",
+                    params![it.ano, it.tipo, it.doi, folder, it.titulo, it.journal, log, it.url, autores_json(&it.autores), crate::arte::para_json(&it.arte)],
                 )
             }
         }

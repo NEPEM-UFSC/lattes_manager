@@ -1,5 +1,6 @@
 // Utilities, Category Schemas, Badges and Toast System
 
+import { arteDoTipo, CAMPOS_ARTE } from "./arte.js";
 import { maskSensitiveHtml } from "./privacy.js";
 
 /**
@@ -310,6 +311,11 @@ export const DEFAULT_CATEGORY_SUBFOLDERS = {
     { description: "Material didático", folder: "5_producoes\\material_didatico\\" },
     { description: "Mídias sociais/blog", folder: "5_producoes\\midias_sociais\\" },
     { description: "Programas de rádio/TV", folder: "5_producoes\\radio_tv\\" },
+    { description: "Trabalhos técnicos", folder: "5_producoes\\trabalhos_tecnicos\\" },
+    { description: "Artes cênicas", folder: "5_producoes\\artistica_cultural\\artes_cenicas\\" },
+    { description: "Artes visuais", folder: "5_producoes\\artistica_cultural\\artes_visuais\\" },
+    { description: "Música", folder: "5_producoes\\artistica_cultural\\musica\\" },
+    { description: "Outra produção artística/cultural", folder: "5_producoes\\artistica_cultural\\outras\\" },
   ],
   patentes: [
     { description: "Patentes", folder: "6_patentes\\patentes\\" },
@@ -737,18 +743,20 @@ export const CATEGORY_SCHEMAS = {
       { name: "tipo", label: "Tipo de Produção", type: "tipo_select", required: true, width: "half" },
       { name: "titulo", label: "Título do Trabalho", type: "textarea", required: true, placeholder: "Ex: Safety-Critical Systems in Rust", width: "full" },
       { name: "autores", label: "Autores", type: "autores", required: false, placeholder: "Nome Sobrenome; Nome Sobrenome; … (na ordem da publicação)", width: "full" },
-      { name: "journal", label: "Periódico / Livro / Evento", type: "text", required: false, placeholder: "Ex: IEEE Transactions on Software Engineering", width: "half" },
+      { name: "journal", label: "Periódico / Livro / Evento / Instituição promotora", type: "text", required: false, placeholder: "Ex: IEEE Transactions on Software Engineering", width: "half" },
       { name: "identifier", label: "DOI", type: "doi", required: false, placeholder: "10.xxxx/…", width: "half" },
+      ...CAMPOS_ARTE,
       {
         name: "qualis",
         label: "Estrato Qualis",
         type: "select",
+        showFor: (t) => !arteDoTipo(t),
         required: false,
         width: "half",
         options: ["", "A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4", "B5", "C", "SQ"],
       },
-      { name: "citations", label: "Citações (Google Scholar)", type: "number", required: false, placeholder: "0", width: "half" },
-      { name: "issn", label: "ISSN do periódico", type: "text", required: false, placeholder: "0000-0000", width: "half" },
+      { name: "citations", label: "Citações (Google Scholar)", type: "number", showFor: (t) => !arteDoTipo(t), required: false, placeholder: "0", width: "half" },
+      { name: "issn", label: "ISSN do periódico", type: "text", showFor: (t) => !arteDoTipo(t), required: false, placeholder: "0000-0000", width: "half" },
     ],
   },
 
