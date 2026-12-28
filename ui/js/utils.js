@@ -311,6 +311,7 @@ export const DEFAULT_CATEGORY_SUBFOLDERS = {
     { description: "Material didático", folder: "5_producoes\\material_didatico\\" },
     { description: "Mídias sociais/blog", folder: "5_producoes\\midias_sociais\\" },
     { description: "Programas de rádio/TV", folder: "5_producoes\\radio_tv\\" },
+    { description: "Trabalhos técnicos", folder: "5_producoes\\trabalhos_tecnicos\\" },
     { description: "Artes cênicas", folder: "5_producoes\\artistica_cultural\\artes_cenicas\\" },
     { description: "Artes visuais", folder: "5_producoes\\artistica_cultural\\artes_visuais\\" },
     { description: "Música", folder: "5_producoes\\artistica_cultural\\musica\\" },

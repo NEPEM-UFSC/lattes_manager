@@ -82,6 +82,7 @@ enum Lugar {
     OutraBibliografica,
     ArtigoAceito,
     Software,
+    TrabalhoTecnico,
     Apresentacao,
     Curso,
     MaterialDidatico,
@@ -134,7 +135,7 @@ impl Lugar {
             Texto => &[PB, "TEXTOS-EM-JORNAIS-OU-REVISTAS"],
             OutraBibliografica => &[PB, "DEMAIS-TIPOS-DE-PRODUCAO-BIBLIOGRAFICA"],
             ArtigoAceito => &[PB, "ARTIGOS-ACEITOS-PARA-PUBLICACAO"],
-            Software => &[PT],
+            Software | TrabalhoTecnico => &[PT],
             Apresentacao | Curso | MaterialDidatico | OrganizacaoEvento | RadioTv | MidiaSocial
             | OutraTecnica => &[PT, "DEMAIS-TIPOS-DE-PRODUCAO-TECNICA"],
             OutraArtistica | ArtesCenicas | ArtesVisuais | Musica => {
@@ -169,6 +170,7 @@ impl Lugar {
             OutraBibliografica => "Outras produções bibliográficas",
             ArtigoAceito => "Artigos aceitos para publicação",
             Software => "Softwares",
+            TrabalhoTecnico => "Trabalhos técnicos",
             Apresentacao => "Apresentação de Trabalho",
             Curso | MaterialDidatico | OrganizacaoEvento | RadioTv | MidiaSocial | OutraTecnica => {
                 "Outras produções técnicas"
@@ -231,6 +233,8 @@ fn lugar(cat: &str, r: &RecordDto) -> Option<Lugar> {
             Texto
         } else if tem(&t, &["palestra", "apresentacao"]) {
             Apresentacao
+        } else if t.starts_with("trabalhos tecnicos") || t.starts_with("trabalho tecnico") {
+            TrabalhoTecnico
         } else if t.starts_with("curso") {
             Curso
         } else if t.contains("material didatico") {
@@ -398,6 +402,9 @@ pub fn listar(conn: &Connection, root: &Path, f: &Filtro) -> Result<Vec<Candidat
                 Some(_) if titulo.is_empty() => Some("Sem título: o Lattes não teria como conferir duplicatas.".into()),
                 Some(_) if r.tipo.as_deref().is_some_and(|t| fold(t) == fold(arte::TIPO_ANTIGO)) => {
                     Some("Vai como \"Outra produção artística/cultural\". Se for artes cênicas, artes visuais ou música, troque o tipo do registro antes de exportar.".into())
+                }
+                Some(Lugar::TrabalhoTecnico) => {
+                    Some("Vai com a natureza \"Outra\": ajuste no Lattes (assessoria, consultoria, elaboração de projeto…) depois de importar.".into())
                 }
                 Some(l) if matches!(l.modulo(), "Eventos") => {
                     Some("Confira o tipo de evento e a forma de participação no Lattes depois de importar.".into())
@@ -752,6 +759,22 @@ fn elemento(l: Lugar, r: &RecordDto, p: &Pessoa, seq: u64, avisos: &mut Vec<Stri
                 ],
             ) + &vazio("DETALHAMENTO-DO-SOFTWARE", &[])
                 + &autores(r, p, avisos),
+        ),
+        TrabalhoTecnico => item(
+            "TRABALHO-TECNICO",
+            vazio(
+                "DADOS-BASICOS-DO-TRABALHO-TECNICO",
+                &[
+                    ("NATUREZA", "OUTRA"),
+                    ("TITULO-DO-TRABALHO-TECNICO", &titulo),
+                    ("ANO", &ano),
+                    ("HOME-PAGE-DO-TRABALHO", &url),
+                    ("DOI", &doi),
+                ],
+            ) + &vazio(
+                "DETALHAMENTO-DO-TRABALHO-TECNICO",
+                &[("INSTITUICAO-FINANCIADORA", &veiculo)],
+            ) + &autores(r, p, avisos),
         ),
         OutraArtistica | ArtesCenicas | ArtesVisuais | Musica => {
             let a = match l {
@@ -1380,6 +1403,10 @@ mod tests {
             Some(Lugar::Apresentacao)
         );
         assert_eq!(l("producoes", "Cartas, mapas ou similares"), None);
+        assert_eq!(
+            l("producoes", "Trabalhos técnicos"),
+            Some(Lugar::TrabalhoTecnico)
+        );
         assert_eq!(
             l("patentes", "Programas de computador"),
             Some(Lugar::Software)
