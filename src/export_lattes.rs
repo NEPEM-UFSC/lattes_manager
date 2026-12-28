@@ -12,6 +12,7 @@ use std::path::Path;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+use crate::arte;
 use crate::db::fold;
 use crate::db::models::RecordDto;
 use crate::db::queries;
@@ -88,6 +89,10 @@ enum Lugar {
     RadioTv,
     MidiaSocial,
     OutraTecnica,
+    OutraArtistica,
+    ArtesCenicas,
+    ArtesVisuais,
+    Musica,
     OrientMestrado,
     OrientDoutorado,
     OrientPosDoc,
@@ -132,6 +137,9 @@ impl Lugar {
             Software => &[PT],
             Apresentacao | Curso | MaterialDidatico | OrganizacaoEvento | RadioTv | MidiaSocial
             | OutraTecnica => &[PT, "DEMAIS-TIPOS-DE-PRODUCAO-TECNICA"],
+            OutraArtistica | ArtesCenicas | ArtesVisuais | Musica => {
+                &["OUTRA-PRODUCAO", "PRODUCAO-ARTISTICA-CULTURAL"]
+            }
             OrientMestrado | OrientDoutorado | OrientPosDoc | OrientOutras => {
                 &["OUTRA-PRODUCAO", "ORIENTACOES-CONCLUIDAS"]
             }
@@ -165,6 +173,7 @@ impl Lugar {
             Curso | MaterialDidatico | OrganizacaoEvento | RadioTv | MidiaSocial | OutraTecnica => {
                 "Outras produções técnicas"
             }
+            OutraArtistica | ArtesCenicas | ArtesVisuais | Musica => "Produção artística/cultural",
             OrientMestrado
             | OrientDoutorado
             | OrientPosDoc
@@ -193,7 +202,14 @@ fn lugar(cat: &str, r: &RecordDto) -> Option<Lugar> {
     use Lugar::*;
     let t = fold(r.tipo.as_deref().unwrap_or(""));
     match cat {
-        "producoes" => Some(if tem(&t, &["artigos aceitos", "artigo aceito"]) {
+        "producoes" => Some(if let Some(a) = arte::do_tipo(&t) {
+            match a.elemento {
+                "ARTES-CENICAS" => ArtesCenicas,
+                "ARTES-VISUAIS" => ArtesVisuais,
+                "MUSICA" => Musica,
+                _ => OutraArtistica,
+            }
+        } else if tem(&t, &["artigos aceitos", "artigo aceito"]) {
             ArtigoAceito
         } else if t.starts_with("artigo") {
             Artigo
@@ -380,6 +396,9 @@ pub fn listar(conn: &Connection, root: &Path, f: &Filtro) -> Result<Vec<Candidat
             let aviso = match destino {
                 None => Some("O Importar do Lattes não recebe este tipo: cadastre direto no Lattes.".into()),
                 Some(_) if titulo.is_empty() => Some("Sem título: o Lattes não teria como conferir duplicatas.".into()),
+                Some(_) if r.tipo.as_deref().is_some_and(|t| fold(t) == fold(arte::TIPO_ANTIGO)) => {
+                    Some("Vai como \"Outra produção artística/cultural\". Se for artes cênicas, artes visuais ou música, troque o tipo do registro antes de exportar.".into())
+                }
                 Some(l) if matches!(l.modulo(), "Eventos") => {
                     Some("Confira o tipo de evento e a forma de participação no Lattes depois de importar.".into())
                 }
@@ -734,6 +753,36 @@ fn elemento(l: Lugar, r: &RecordDto, p: &Pessoa, seq: u64, avisos: &mut Vec<Stri
             ) + &vazio("DETALHAMENTO-DO-SOFTWARE", &[])
                 + &autores(r, p, avisos),
         ),
+        OutraArtistica | ArtesCenicas | ArtesVisuais | Musica => {
+            let a = match l {
+                ArtesCenicas => &arte::CENICAS,
+                ArtesVisuais => &arte::VISUAIS,
+                Musica => &arte::MUSICA,
+                _ => &arte::OUTRA,
+            };
+            let campos = arte::ler(r.arte.as_deref());
+            let (mut basicos, mut detalhes) = arte::atributos(a, &campos, &titulo, avisos);
+            basicos.push(("TITULO", titulo.clone()));
+            basicos.push(("ANO", ano.clone()));
+            basicos.push(("HOME-PAGE", url.clone()));
+            detalhes.push((arte::PROMOTORA, veiculo.clone()));
+            let refs = |v: &[(&'static str, String)]| -> String {
+                v.iter()
+                    .filter(|(_, v)| !v.is_empty())
+                    .map(|(k, v)| format!(" {k}=\"{}\"", esc(v)))
+                    .collect()
+            };
+            item(
+                a.elemento,
+                format!(
+                    "<{}{}/><{}{}/>",
+                    a.basicos,
+                    refs(&basicos),
+                    a.detalhamento,
+                    refs(&detalhes)
+                ) + &autores(r, p, avisos),
+            )
+        }
         Apresentacao => {
             let natureza = if tem(&fold(&titulo), &["palestra", "conferencia"]) {
                 "CONFERENCIA"
@@ -1349,6 +1398,71 @@ mod tests {
         let mut r = rec("orientacoes", "Dissertação de mestrado", "x");
         r.situacao = Some("Em andamento".into());
         assert_eq!(lugar("orientacoes", &r), Some(Lugar::AndamentoMestrado));
+    }
+
+    /// Registro artístico → XML → registro: os campos da obra voltam iguais.
+    #[test]
+    fn producao_artistica_vai_e_volta() {
+        let mut conn = crate::db::open_in_memory().unwrap();
+        let obras = [
+            serde_json::json!({
+                "ano": 2024, "tipo": "Artes cênicas", "titulo": "Peça & Cia", "journal": "Grupo X",
+                "autores": "Fulana de Teste; Beltrano Silva",
+                "arte_natureza": "Teatral", "arte_atividade": "Cenografia",
+                "arte_data_estreia": "2024-07-05", "arte_duracao": "70",
+                "arte_cidade": "São Paulo", "arte_itinerante": "Sim", "arte_pais": "Brasil"
+            }),
+            serde_json::json!({
+                "ano": 2023, "tipo": "Artes visuais", "titulo": "Instalação Y",
+                "arte_natureza": "Instalação", "arte_local": "Galeria"
+            }),
+            serde_json::json!({
+                "ano": 2022, "tipo": "Música", "titulo": "Trilha Z", "arte_natureza": "Trilha sonora"
+            }),
+            serde_json::json!({
+                "ano": 2021, "tipo": "Outra produção artística/cultural", "titulo": "Automação W",
+                "arte_natureza": "Automação cênica"
+            }),
+        ];
+        for o in &obras {
+            queries::insert_record(&conn, "producoes", o, None, None).unwrap();
+        }
+        let p = Pessoa {
+            nome: "Fulana de Teste".into(),
+            sexo: "FEMININO".into(),
+            permissao: "NAO".into(),
+            ..Default::default()
+        };
+        let todos = listar(&conn, Path::new("."), &Filtro::default()).unwrap();
+        assert!(todos
+            .iter()
+            .all(|c| c.destino.as_deref() == Some("Produção artística/cultural")));
+        let sel: Vec<(String, i64)> = todos.iter().map(|c| (c.category.clone(), c.id)).collect();
+        let (xml, g) = montar(&conn, &sel, &p, 10).unwrap();
+        assert_eq!((g.itens, g.avisos.len()), (4, 0), "{:?}", g.avisos);
+        let texto: String = xml.iter().map(|b| *b as char).collect();
+        assert!(texto.contains(r#"<DADOS-BASICOS-DE-ARTES-CENICAS NATUREZA="TEATRAL" PAIS="Brasil" TITULO="Peça &amp; Cia" ANO="2024"/>"#));
+        assert!(texto.contains(r#"DATA-ESTREIA="05072024" DURACAO="70""#));
+
+        let dir = std::env::temp_dir().join(format!("lattes_arte_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let arq = dir.join("arte.xml");
+        std::fs::write(&arq, &xml).unwrap();
+        let lidos = crate::migration::lattes_xml::parse_lattes_xml(&arq).unwrap();
+        conn.execute("DELETE FROM producoes", []).unwrap();
+        crate::migration::lattes_xml::import_items(&mut conn, &dir, &lidos, false).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let volta = queries::get_records(&conn, "producoes", None, None, None).unwrap();
+        assert_eq!(volta.len(), 4);
+        for o in &obras {
+            let r = volta
+                .iter()
+                .find(|r| r.titulo.as_deref() == o["titulo"].as_str())
+                .unwrap();
+            assert_eq!(r.tipo.as_deref(), o["tipo"].as_str());
+            assert_eq!(r.journal.as_deref(), o["journal"].as_str());
+            assert_eq!(r.arte, arte::aplicar(o, None));
+        }
     }
 
     #[test]

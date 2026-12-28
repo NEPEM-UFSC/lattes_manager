@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## Não lançado
+
+### Produção artística e cultural
+- Novos tipos em Produções: **Artes cênicas**, **Artes visuais**, **Música** e **Outra produção artística/cultural**, com os campos do Lattes: natureza, atividade dos autores (função), tipo de evento, estreia, temporada, local, cidade, duração, premiação e obra de referência.
+- **Exportar para o Lattes (XML)** inclui a produção artística. Datas, duração e naturezas fora do formato do Lattes ficam de fora ou saem como "Outra", com aviso. O arquivo segue o esquema do CNPq de 2022; falta confirmar no Importar da Plataforma Lattes, por isso importe primeiro um item só.
+- A importação do XML do Lattes traz esses campos e separa os quatro tipos. Registros antigos em "Produção artística/cultural" continuam como estão e são exportados como "Outra"; troque o tipo para completar os campos.
+
 ## 1.5.0
 
 ### Cadastro de usuário

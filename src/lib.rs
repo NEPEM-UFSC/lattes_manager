@@ -1,4 +1,5 @@
 pub mod academic;
+pub mod arte;
 pub mod backup;
 pub mod banca;
 pub mod bibliometria;

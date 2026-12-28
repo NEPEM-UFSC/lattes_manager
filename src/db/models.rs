@@ -373,6 +373,9 @@ pub struct ProducoesRecord {
     pub issn: Option<String>,
     /// Autores em JSON ([{nome, citacao?, lattes_id?}]), como o XML do Lattes grava.
     pub autores: Option<String>,
+    /// Campos da produção artística em JSON ({natureza, atividade, cidade…}).
+    #[serde(default)]
+    pub arte: Option<String>,
 }
 
 impl ProducoesRecord {
@@ -394,6 +397,11 @@ impl ProducoesRecord {
             issn: optional_issn(row),
             autores: row
                 .get::<_, Option<String>>("autores")
+                .ok()
+                .flatten()
+                .filter(|s| !s.trim().is_empty()),
+            arte: row
+                .get::<_, Option<String>>("arte")
                 .ok()
                 .flatten()
                 .filter(|s| !s.trim().is_empty()),
@@ -595,6 +603,9 @@ pub struct RecordDto {
     /// Produções: autores em JSON ([{nome, citacao?, lattes_id?}]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub autores: Option<String>,
+    /// Produção artística: campos da obra em JSON (ver `crate::arte`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arte: Option<String>,
     /// Orientações: "Em andamento" ou "Concluída".
     #[serde(default)]
     pub situacao: Option<String>,
@@ -804,6 +815,7 @@ impl From<ProducoesRecord> for RecordDto {
             citations: r.citations,
             issn: r.issn,
             autores: r.autores,
+            arte: r.arte,
             ..Default::default()
         }
     }
